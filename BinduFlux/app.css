@@ -1,0 +1,57 @@
+/* The only place BinduFlux colours are defined. See BRAND_GUIDELINES.md. */
+:root {
+  --bf-slate: #0E1424;   /* official: background */
+  --bf-teal: #0D9488;    /* official: accent */
+  --bf-ice: #F8FAFC;     /* official: text */
+  --bf-gold: #D4A843;    /* proposed: logo arrow, warnings */
+  --bf-loss: #F87171;    /* proposed: failures, losses */
+  --bf-panel: #161E33;   /* proposed: raised surface */
+  --bf-muted: #A8B3C7;   /* proposed: secondary text */
+}
+
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bf-slate);color:var(--bf-ice);font:16px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}
+h1,h2,h3,p{margin:0}
+h1{font-size:28px;line-height:1.25;text-wrap:balance} h2{font-size:18px;margin:40px 0 12px}
+a{color:inherit} .soft{color:var(--bf-muted)} .num{font-variant-numeric:tabular-nums}
+:focus-visible{outline:2px solid var(--bf-gold);outline-offset:3px}
+#screen:focus{outline:none}
+header{display:flex;align-items:center;gap:32px;padding:12px 24px;border-bottom:1px solid var(--bf-panel);position:sticky;top:0;background:var(--bf-slate);z-index:2}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;text-decoration:none}
+nav{display:flex;gap:4px} nav a{padding:10px 14px;text-decoration:none;color:var(--bf-muted);border-bottom:2px solid transparent}
+nav a[aria-current]{color:var(--bf-ice);border-color:var(--bf-teal)}
+#screen{max-width:1040px;margin:0 auto;padding:32px 24px 64px}
+#stale{background:var(--bf-panel);color:var(--bf-gold);padding:10px 24px;text-align:center}
+.lead{color:var(--bf-muted);margin-top:8px;max-width:62ch}
+.quotes{display:flex;flex-wrap:wrap;gap:16px 56px;margin-top:28px}
+.quotes b{display:block;font-size:34px;line-height:1.2;font-weight:600}
+.rows{list-style:none;margin:0;padding:0;background:var(--bf-panel);border-radius:8px}
+.rows li{padding:14px 18px;display:flex;justify-content:space-between;gap:6px 20px;border-top:1px solid var(--bf-slate)}
+.rows li:first-child{border:0} .rows li>:first-child{min-width:0} .rows small{display:block;color:var(--bf-muted);font-size:14px}
+.tag{white-space:nowrap;font-size:14px;font-weight:600;color:var(--bf-muted)}
+.tag::before{content:"";display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:8px;border:2px solid currentColor}
+.tag.good{color:var(--bf-ice)} .tag.good::before{background:var(--bf-teal);border-color:var(--bf-teal)}
+.tag.doing{color:var(--bf-gold)} .tag.bad{color:var(--bf-loss)} .tag.bad::before{background:currentColor}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:0 32px}
+.chart{background:var(--bf-panel);border-radius:8px;padding:16px;position:relative} .chart svg{display:block;width:100%;height:auto;touch-action:pan-y}
+.chart text{fill:var(--bf-muted);font-size:12px}
+.pick{display:flex;gap:8px;margin-bottom:8px;align-items:center;flex-wrap:wrap} .pick output{margin-left:auto}
+button{font:inherit;font-weight:600;min-height:44px;padding:8px 18px;border:0;border-radius:6px;background:var(--bf-ice);color:var(--bf-slate);cursor:pointer}
+.pick button,.plain{background:transparent;color:var(--bf-muted);border:1px solid var(--bf-muted)} .pick button[aria-pressed=true]{color:var(--bf-ice);border-color:var(--bf-teal)}
+button:disabled{opacity:.6;cursor:default}
+table{width:100%;border-collapse:collapse;background:var(--bf-panel);border-radius:8px} th,td{padding:12px 18px;text-align:right;border-top:1px solid var(--bf-slate)}
+th:first-child,td:first-child{text-align:left} thead th{border:0;color:var(--bf-muted);font-weight:500;font-size:14px}
+form{display:grid;gap:16px;max-width:380px;width:100%} label{display:grid;gap:6px;color:var(--bf-muted)}
+input{font:inherit;min-height:46px;padding:8px 12px;border-radius:6px;border:1px solid var(--bf-muted);background:var(--bf-panel);color:var(--bf-ice);width:100%}
+.problem{color:var(--bf-loss)} .problem:empty{display:none} .problem.ok{color:var(--bf-ice)}
+#gate{min-height:100vh;min-height:100dvh;display:grid;place-content:center;justify-items:center;gap:20px;padding:24px;grid-template-columns:minmax(0,380px)}
+@media(max-width:720px){
+  header{position:static;padding:12px 18px;border:0}
+  nav{position:fixed;inset:auto 0 0 0;background:var(--bf-panel);justify-content:space-around;gap:0;padding-bottom:env(safe-area-inset-bottom);z-index:3}
+  nav a{flex:1;text-align:center;padding:14px 2px;font-size:13px;border-bottom:0;border-top:2px solid transparent;white-space:nowrap}
+  #screen{padding:12px 18px 100px} .two{grid-template-columns:1fr} h1{font-size:24px} .quotes b{font-size:28px}
+  thead{display:none} tr{display:grid;grid-template-columns:1fr 1fr;padding:12px 18px;border-top:1px solid var(--bf-slate)} tr:first-child{border:0}
+  td{padding:2px 0;border:0;text-align:left} td:first-child{grid-column:1/-1;font-weight:600} td::before{content:attr(data-name) " ";color:var(--bf-muted);font-size:14px;display:block}
+  td:first-child::before{content:none}
+}
