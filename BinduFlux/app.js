@@ -26,13 +26,13 @@ const TOKEN = "bf-token";
 
 async function call(path, body) {
   const headers = {};
-  const token = localStorage.getItem(TOKEN);
+  const token = sessionStorage.getItem(TOKEN);
   if (token) headers.Authorization = "Bearer " + token;
   if (body) headers["Content-Type"] = "application/json";
   const reply = await fetch(API + path, body ? {method: "POST", headers, body: JSON.stringify(body)} : {headers});
   const out = {status: reply.status, ...(await reply.json())};
-  if (out.token) localStorage.setItem(TOKEN, out.token);
-  if (out.status === 401) localStorage.removeItem(TOKEN);
+  if (out.token) sessionStorage.setItem(TOKEN, out.token);
+  if (out.status === 401) sessionStorage.removeItem(TOKEN);
   return out;
 }
 
@@ -40,6 +40,24 @@ const tag = (kind, words) => make("span", {className: "tag " + kind}, words);
 const rows = (items) => make("ul", {className: "rows"}, ...items);
 const row = (title, note, side) => make("li", {}, make("div", {}, title, note ? make("small", {}, note) : null), side || "");
 const missing = (part) => make("p", {className: "problem"}, `This part could not be read just now (${part.error}).`);
+// Project text in, page elements out: numbered or bulleted lines become a list, the rest paragraphs.
+function prose(text) {
+  const out = [];
+  let list = null;
+  for (const line of String(text || "").split("\n")) {
+    const item = line.match(/^(?:\d+\.|-)\s+(.*)$/);
+    if (item) {
+      if (!list) out.push(list = make(/^\d/.test(line) ? "ol" : "ul"));
+      list.append(make("li", {}, item[1]));
+    } else { list = null; if (line.trim()) out.push(make("p", {}, line)); }
+  }
+  return out;
+}
+const explained = (entry, labels) => labels.filter((l) => entry[l]).map((l) => make("section", {}, make("h3", {}, l), ...prose(entry[l])));
+const opener = (title, note, side, body) => {
+  const box = make("details", {className: "open-row"}, make("summary", {}, make("div", {}, title, note ? make("small", {}, note) : null), side || ""), make("div", {className: "more"}, ...body));
+  return make("li", {}, box);
+};
 const STATUS = {VERIFIED: ["good", "Proven"], IMPLEMENTED: ["doing", "Built, not yet proven"], "IN PROGRESS": ["doing", "In progress"], BLOCKED: ["bad", "Blocked"], "NOT STARTED": ["", "Not started"]};
 const status = (s) => tag(...(STATUS[s] || ["", s]));
 const STREAMS = {perps: ["BTC and ETH futures", "Trades, best prices and order book"], options: ["BTC and ETH options", "Trades, and quotes with Greeks for every contract"], settlement: ["Settlement prices", "The 30-minute average used at expiry. Quiet most of the day"]};
@@ -102,7 +120,7 @@ const screens = {
     return [make("h1", {}, health()[1]), make("p", {className: "lead"}, r.error ? "" : `Phase 1 of ${r.phases.length}: trustworthy market data. ${proven} of ${r.gate.length} checks for this phase are proven.`),
       quotes(), make("h2", {}, "Price history we hold"), chart(),
       ...(t.error ? [missing(t)] : [make("div", {className: "two"},
-        make("section", {}, make("h2", {}, "Waiting for you"), t.yours.length ? rows(t.yours.map((x) => row(x))) : make("p", {className: "soft"}, "Nothing right now.")),
+        make("section", {}, make("h2", {}, "Waiting for you"), t.yours.length ? rows(t.yours.map((x) => opener(x.ask, null, "", x.details.Why ? explained(x.details, ["Why", "What to do", "How", "Then"]) : [make("p", {}, "No further details written yet. Ask in the chat.")]))) : make("p", {className: "soft"}, "Nothing right now.")),
         make("section", {}, make("h2", {}, "What Claude does next"), rows(t.mine.map((m) => row(m.task, "", status(m.status))))))])];
   },
   live() {
@@ -131,19 +149,25 @@ const screens = {
       make("h2", {}, "Phase 1 checks"), rows(r.gate.map((g) => row(g.name, "", status(g.status)))),
       make("h2", {}, "All phases"), rows(r.phases.map((p) => row(`${p.phase}. ${p.outcome}`, "", p.phase === "1" ? tag("doing", "We are here") : tag("", "Later"))))];
   },
+  activity() {
+    const a = data.activity;
+    if (a.error) return [make("h1", {}, "Activity"), missing(a)];
+    return [make("h1", {}, "Activity"), make("p", {className: "lead"}, "Everything Claude has done, newest first. Tap an entry for what was done, why, how, and the result. The same history is kept in the project as ACTIVITY.md, so any later session can pick it up."),
+      make("p", {}, "\u00a0"), rows(a.map((e) => opener(e.title, `${e.id} · ${clock(Date.parse(e.at.replace(" ", "T") + ":00Z") / 1000)}`, "", [make("p", {className: "lead"}, e.Summary || ""), ...explained(e, ["What", "Why", "How", "Result", "Files"])])))];
+  },
   account() {
     const form = $("#first").cloneNode(true);
     form.removeAttribute("id"); form.hidden = false; $("p", form).remove(); $("button", form).textContent = "Change password";
     form.onsubmit = (e) => savePassword(e, () => { form.reset(); note(form, "Password changed. Any other device has been signed out.", true); });
     return [make("h1", {}, "Account"), make("h2", {}, "Change password"), form, make("h2", {}, "This device"),
-      make("button", {type: "button", className: "plain", onclick: async () => { await call("/api/logout", {}); localStorage.removeItem(TOKEN); data = null; gate("login"); }}, "Sign out")];
+      make("button", {type: "button", className: "plain", onclick: async () => { await call("/api/logout", {}); sessionStorage.removeItem(TOKEN); data = null; gate("login"); }}, "Sign out")];
   },
 };
 
 function render() {
   if (!data) return;
   const name = screens[location.hash.slice(1)] ? location.hash.slice(1) : "overview";
-  for (const a of document.querySelectorAll("nav a")) a.hash === "#" + name ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
+  for (const a of document.querySelectorAll("nav a, footer a")) a.hash === "#" + name ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
   $("#screen").replaceChildren(...screens[name]());
   $("#gate").hidden = true; $("#app").hidden = false;
 }
@@ -152,7 +176,7 @@ function note(form, words, ok = false) { const p = $(".problem", form); p.textCo
 function gate(which) { $("#app").hidden = true; $("#gate").hidden = false; $("#login").hidden = which !== "login"; $("#first").hidden = which !== "first"; $(`#${which} input:not([hidden])`).focus(); }
 
 async function refresh(first = false) {
-  if (!localStorage.getItem(TOKEN)) return gate("login");
+  if (!sessionStorage.getItem(TOKEN)) return gate("login");
   try {
     const reply = await call("/api/snapshot");
     if (reply.status === 401) return gate("login");

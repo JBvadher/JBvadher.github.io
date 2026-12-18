@@ -46,11 +46,19 @@ form{display:grid;gap:16px;max-width:380px;width:100%} label{display:grid;gap:6p
 input{font:inherit;min-height:46px;padding:8px 12px;border-radius:6px;border:1px solid var(--bf-muted);background:var(--bf-panel);color:var(--bf-ice);width:100%}
 .problem{color:var(--bf-loss)} .problem:empty{display:none} .problem.ok{color:var(--bf-ice)}
 #gate{min-height:100vh;min-height:100dvh;display:grid;place-content:center;justify-items:center;gap:20px;padding:24px;grid-template-columns:minmax(0,380px)}
+footer{max-width:1040px;margin:0 auto;padding:0 24px 48px;border-top:1px solid var(--bf-panel)} footer a{display:inline-block;padding:16px 0;color:var(--bf-muted)} footer a[aria-current]{color:var(--bf-ice)}
+.open-row{width:100%} .rows li:has(>.open-row){display:block;padding:0}
+.open-row summary{list-style:none;cursor:pointer;padding:14px 18px;display:flex;justify-content:space-between;gap:6px 20px}
+.open-row summary::-webkit-details-marker{display:none}
+.open-row summary>div::after{content:"Show more";display:block;color:var(--bf-teal);font-size:14px;margin-top:4px}
+.open-row[open] summary>div::after{content:"Show less"}
+.more{padding:0 18px 18px;max-width:72ch} .more h3{font-size:14px;color:var(--bf-muted);font-weight:600;margin:16px 0 4px;text-transform:none}
+.more p{margin:0 0 8px} .more ol,.more ul{margin:4px 0 8px;padding-left:22px} .rows .more li{display:list-item;margin:4px 0;padding:0;border:0}
 @media(max-width:720px){
   header{position:static;padding:12px 18px;border:0}
   nav{position:fixed;inset:auto 0 0 0;background:var(--bf-panel);justify-content:space-around;gap:0;padding-bottom:env(safe-area-inset-bottom);z-index:3}
   nav a{flex:1;text-align:center;padding:14px 2px;font-size:13px;border-bottom:0;border-top:2px solid transparent;white-space:nowrap}
-  #screen{padding:12px 18px 100px} .two{grid-template-columns:1fr} h1{font-size:24px} .quotes b{font-size:28px}
+  #screen{padding:12px 18px 24px} footer{padding:0 18px 100px} .two{grid-template-columns:1fr} h1{font-size:24px} .quotes b{font-size:28px}
   thead{display:none} tr{display:grid;grid-template-columns:1fr 1fr;padding:12px 18px;border-top:1px solid var(--bf-slate)} tr:first-child{border:0}
   td{padding:2px 0;border:0;text-align:left} td:first-child{grid-column:1/-1;font-weight:600} td::before{content:attr(data-name) " ";color:var(--bf-muted);font-size:14px;display:block}
   td:first-child::before{content:none}
