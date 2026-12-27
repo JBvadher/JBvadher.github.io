@@ -56,6 +56,7 @@ function prose(text) {
 const explained = (entry, labels) => labels.filter((l) => entry[l]).map((l) => make("section", {}, make("h3", {}, l), ...prose(entry[l])));
 const opener = (title, note, side, body) => {
   const box = make("details", {className: "open-row"}, make("summary", {}, make("div", {}, title, note ? make("small", {}, note) : null), side || ""), make("div", {className: "more"}, ...body));
+  box.dataset.key = title;
   return make("li", {}, box);
 };
 const STATUS = {VERIFIED: ["good", "Proven"], IMPLEMENTED: ["doing", "Built, not yet proven"], "IN PROGRESS": ["doing", "In progress"], BLOCKED: ["bad", "Blocked"], "NOT STARTED": ["", "Not started"]};
@@ -126,11 +127,11 @@ const screens = {
   live() {
     const c = data.collector, g = data.gaps, s = data.stored;
     if (c.error) return [make("h1", {}, "Live data"), missing(c)];
-    return [make("h1", {}, health()[1]), make("p", {className: "lead"}, "We record every message from Delta Exchange India as it arrives. Option quotes can't be downloaded later, so any we miss are gone for good. For now the only copy is on the Mac."),
+    return [make("h1", {}, health()[1]), make("p", {className: "lead"}, "We record every message from Delta Exchange India as it arrives. Option quotes can't be downloaded later, so any we miss are gone for good. Recording runs on our AWS server, and finished files are copied to separate storage every five minutes."),
       make("h2", {}, "Feeds"), rows(c.streams.map((x) => row(STREAMS[x.name]?.[0] || x.name, `${STREAMS[x.name]?.[1] || ""}. ${count(x.received)} messages, ${x.reconnects} ${x.reconnects === 1 ? "reconnection" : "reconnections"}`, c.age > 60 ? tag("bad", "Stopped") : x.working ? tag("good", "Recording") : tag("bad", "Not receiving")))),
       make("h2", {}, "Interruptions"), ...(g.error ? [missing(g)] : [make("p", {className: "lead"}, `${g.count} interruptions, ${span(g.seconds)} in total across all feeds. Recording last started ${clock(g.started)}.`), make("p", {}, " "),
         g.latest.length ? rows(g.latest.map((x) => row(STREAMS[x.stream]?.[0] || x.stream, clock(x.at), make("span", {className: "num soft"}, span(x.seconds))))) : ""]),
-      make("h2", {}, "Storage"), s.error ? missing(s) : rows([row("Live recording so far", "Compressed, on the Mac", make("span", {className: "num"}, size(s.live_bytes))), row("Downloaded history", "", make("span", {className: "num"}, size(s.history_bytes))), row("Free space left", "Recording stops safely below 2 GB", make("span", {className: "num"}, `${Math.round(c.free_gb)} GB`))])];
+      make("h2", {}, "Storage"), s.error ? missing(s) : rows([row("Live recording so far", "Compressed, on the AWS server", make("span", {className: "num"}, size(s.live_bytes))), row("Downloaded history", "", make("span", {className: "num"}, size(s.history_bytes))), row("Free space left", "Recording stops safely below 2 GB", make("span", {className: "num"}, `${Math.round(c.free_gb)} GB`))])];
   },
   history() {
     const h = data.history, s = data.settled, names = ["Series", "From", "Bars held", "Missing", "No movement"];
@@ -164,12 +165,24 @@ const screens = {
   },
 };
 
+Object.assign(screens, marketScreens);
+const PROJECT = ["overview", "live", "history", "roadmap", "account"];
+let shown = "";
+
 function render() {
   if (!data) return;
-  const name = screens[location.hash.slice(1)] ? location.hash.slice(1) : "overview";
-  for (const a of document.querySelectorAll("nav a, footer a")) a.hash === "#" + name ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
-  $("#screen").replaceChildren(...screens[name]());
-  $("#gate").hidden = true; $("#app").hidden = false;
+  const name = screens[location.hash.slice(1)] ? location.hash.slice(1) : "market", root = $("#screen"), inner = PROJECT.includes(name);
+  const mark = (a, on) => on ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
+  for (const a of document.querySelectorAll("header nav a")) mark(a, a.hash === "#" + name || (a.hash === "#overview" && inner));
+  for (const a of document.querySelectorAll("#inner a, footer a")) mark(a, a.hash === "#" + name);
+  // a refresh must not close what someone has open, nor take the keyboard away from where they are
+  const same = shown === name, stops = () => [...root.querySelectorAll("a, button, input, summary")];
+  const open = new Set(same ? [...root.querySelectorAll("details[open]")].map((d) => d.dataset.key) : []), at = same ? stops().indexOf(document.activeElement) : -1;
+  root.replaceChildren(...screens[name]());
+  for (const d of root.querySelectorAll("details")) if (open.has(d.dataset.key)) d.open = true;
+  if (at >= 0) stops()[at]?.focus({preventScroll: true});
+  shown = name;
+  $("#inner").hidden = !inner; $("#gate").hidden = true; $("#app").hidden = false;
 }
 
 function note(form, words, ok = false) { const p = $(".problem", form); p.textContent = words; p.classList.toggle("ok", ok); }
@@ -184,7 +197,7 @@ async function refresh(first = false) {
     if (reply.must_change) return gate("first");
     if (reply.status !== 200) throw new Error();
     data = reply; asked = Date.now(); failed = false;
-    if (first || location.hash !== "#account") render();  // never wipe a half-typed password
+    if (first || !$("#screen").contains(document.activeElement) || document.activeElement.tagName !== "INPUT") render();  // never wipe something half typed
   } catch { failed = true; if (!data) { gate("login"); note($("#login"), "BinduFlux can't be reached. Check your connection and try again."); } }
   const late = data && (failed || Date.now() / 1000 - data.at > 120);
   $("#stale").hidden = !late;

@@ -8,7 +8,7 @@
 <meta name="referrer" content="no-referrer">
 <title>BinduFlux</title>
 <link rel="icon" href="logo.svg">
-<link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="app.css?v=c9ead90ab9">
 </head>
 <body>
 <main id="gate" hidden>
@@ -32,17 +32,21 @@
 </main>
 <div id="app" hidden>
   <header>
-    <a class="brand" href="#overview"><img src="logo.svg" alt="" width="34" height="34"> BinduFlux</a>
+    <a class="brand" href="#market"><img src="logo.svg" alt="" width="34" height="34"> BinduFlux</a>
     <nav aria-label="Screens">
-      <a href="#overview">Overview</a><a href="#live">Live data</a><a href="#history">History</a><a href="#roadmap">Roadmap</a><a href="#account">Account</a>
+      <a href="#market">Market</a><a href="#checklist">Checklist</a><a href="#trades">Trades</a><a href="#news">News</a><a href="#overview">Project</a>
     </nav>
   </header>
   <p id="stale" role="status" hidden></p>
+  <nav id="inner" aria-label="Project screens" hidden>
+    <a href="#overview">Overview</a><a href="#live">Live data</a><a href="#history">History</a><a href="#roadmap">Roadmap</a><a href="#account">Account</a>
+  </nav>
   <main id="screen" tabindex="-1"></main>
-  <footer><a href="#activity">Activity</a></footer>
+  <footer><a href="#sources">Data sources</a><a href="#activity">Activity</a></footer>
 </div>
 <noscript>BinduFlux needs JavaScript to show its screens.</noscript>
-<script src="config.js"></script>
-<script src="app.js"></script>
+<script src="config.js?v=c9ead90ab9"></script>
+<script src="market.js?v=c9ead90ab9"></script>
+<script src="app.js?v=c9ead90ab9"></script>
 </body>
 </html>
