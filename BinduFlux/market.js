@@ -258,17 +258,129 @@ const wrap = (title, byCoin, body) => {
   if (!m || m.error) return [make("h1", {}, title), make("p", {className: "problem"}, "The market engine has not sent anything yet, or it can't be read. The rest of BinduFlux still works.")];
   const old = m.age > 300 ? make("p", {className: "careful"}, `The market engine last answered ${span(m.age)} ago. Treat everything here as out of date.`) : null;
   if (!byCoin) return [old, ...body()].filter(Boolean);
-  const failed = () => [make("section", {className: "answer"}, make("h1", {}, `No ${COIN[coin]} view right now`), make("p", {className: "problem"}, `${view().error}. The other coin is not affected.`))];
+  const failed = () => [make("section", {className: "answer"}, make("h1", {}, `No ${COIN[coin]} view right now`), make("p", {className: "problem"}, `${view().error}. The other coin is not affected.`)), brainPanel()];
   return [coinBar(), old, ...(view().error ? failed() : body())].filter(Boolean);
 };
 
+// Every source, and with them the live line that BinduFlux AI listens to.
+const allSources = () => {
+  const says = data.market.brain && data.market.brain.listening;
+  return [...data.market.health, ...(says ? [{name: "Every trade and forced closing, as it happens", source: "Bybit, live", age: null, ok: says === "yes", error: says === "yes" ? "" : says}] : [])];
+};
+
+// ------------------------------------------------------------------ BinduFlux AI
+const inr = (n) => (n < 0 ? "\u2212" : "") + "\u20b9" + Math.abs(Math.round(n)).toLocaleString("en-IN");
+const DO = {Hold: "", Open: "good", Add: "good", Reduce: "doing", Exit: "doing"};
+function brainPanel() {
+  const b = data.market.brain, box = (...kids) => make("section", {className: "brain"}, make("h2", {}, "BinduFlux AI says"), ...kids);
+  if (!b) return box(make("p", {className: "soft"}, "It has not looked at the market yet."));
+  const c = b.error ? b : b.coins[coin], a = b.account, count100 = (n) => `${Math.round(n * 100)} in 100`;
+  const alarms = (b.alarms || []).map(([what, then]) => make("p", {className: "problem"}, `Safety gate: ${what}. ${then}`));
+  const held = a && a.open.length ? rows(a.open.map((t) => row(`${t.name}, ${COIN[t.coin]}`, `Earns if ${t.hope}. ${t.kind}: ${t.why}. ${t.detail}. Most it can still lose: ${inr(t.risk)}.${t.advice ? ` ${t.advice}` : ""}${t.outlook ? ` Chance that it still ends well: ${count100(t.outlook.win)}.` : ""}${(t.signs || []).some(([, on]) => on) ? ` Signs that its move is over, ${t.signs.filter(([, on]) => on).length} of ${t.signs.length}: ${t.signs.filter(([, on]) => on).map(([w]) => w).join("; ")}.` : ""}`, make("span", {className: "stack num"}, tag(DO[t.do] || "", t.do), make("small", {}, t.result === null ? "no price now" : inr(t.result)))))) : null;
+  if (c.error || !a) return box(...alarms, make("p", {className: "problem"}, `${c.error || "The practice account can't be shown right now"}.`), held);
+  const old = data.market.at - b.at > 900;
+  const lines = c.change.map((x) => make("li", {}, typeof x === "string" ? x : `${x.text} ${when(x.at)}.`));
+  const best = c.best;
+  const reasons = [c.notes.length ? rows(c.notes.map(([what, then]) => row(what, then))) : make("p", {className: "soft"}, "Nothing special about this moment."),
+    best ? make("h3", {}, "Best trade on its list") : null,
+    best ? facts([[best.name, best.kind, `Earns if ${best.hope}: ${best.legs}`], ["Ends with a profit", count100(best.win), `in ${count(best.played)} simulated price paths`], ["Average result", Math.abs(best.average) < 0.005 ? "About \u20b90" : `${best.average > 0 ? "+" : ""}${inr(best.average * 100)}`, "for every \u20b9100 at risk, after costs"], ["Usual length", span(best.hours * 3600)]]) : null].filter(Boolean);
+  const book = [facts([["Account", inr(a.equity), `started with ${inr(a.start)}`], ["At risk now", inr(a.risk)], ["Trades in 7 days", String(a.week), "it aims for 2 or more"], ["Finished trades", String(a.finished), a.finished ? `${a.won} made money` : "none yet"]]),
+    a.closed.length ? make("h3", {}, "Last finished") : null, a.closed.length ? rows(a.closed.map((t) => row(`${t.name}, ${COIN[t.coin]}`, `${t.kind}. Closed ${when(t.closed)}: ${t.reason}.`, make("span", {className: "num"}, inr(t.result))))) : null].filter(Boolean);
+  return box(...alarms, make("p", {className: "say"}, c.head), make("p", {}, c.why), c.strong ? make("p", {className: "careful"}, `Strong chance. ${c.strong}.`) : null, old ? make("p", {className: "problem"}, `This is from ${when(b.at)} and may be out of date.`) : null,
+    held, make("h3", {}, "What would change this"), make("ul", {className: "lines"}, ...lines),
+    folds([opener("Reasons and best trade", null, c.side ? tag(c.side, `Leans ${c.side}`) : tag("", "No clear side"), reasons), opener("Practice account", null, make("span", {className: "num"}, inr(a.equity)), book)]), make("p", {className: "links"}, make("a", {href: "#thinking"}, "See its full thinking, step by step")),
+    make("p", {className: "soft"}, "Practice money only, no real orders. Not yet proven to make money."));
+}
+
+// Why price moved: each unusual move as a picture and as the report that was written when it was found.
+const SURE = {likely: ["good", "Likely"], possible: ["doing", "Possible"], unknown: ["", "Cause unknown"]};
+const signed = (x, places = 2) => `${x < 0 ? "\u2212" : "+"}${Math.abs(x).toFixed(places)}`;
+function movePicture(m) {
+  const tight = innerWidth < 720, W = tight ? 420 : 760, H = 180, L = 8, R = 58, T = 14, B = 26, p = m.path;
+  const values = p.map((q) => q[1]), low = Math.min(...values), top = Math.max(...values), first = p[0][0], last = p.at(-1)[0];
+  const x = (t) => L + (W - L - R) * (t - first) / (last - first || 1), y = (v) => T + (H - T - B) * (top - v) / (top - low || 1);
+  const picture = svg("svg", {viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `${m.head}. From ${usd(m.prices[0])} to ${usd(m.prices[1])}.`});
+  picture.append(svg("line", {x1: L, x2: W - R, y1: y(0), y2: y(0), class: "grid"}), svg("line", {x1: x(0), x2: x(0), y1: T, y2: H - B, class: "grid"}), svg("path", {d: "M" + p.map(([t, v]) => `${x(t).toFixed(1)} ${y(v).toFixed(1)}`).join("L"), class: "price"}));
+  const room = W - R - x(0) > 330;   // a short move leaves no space between its start and its end for two labels
+  picture.append(svg("circle", {cx: x(0), cy: y(0), r: 4, class: "dot"}), svg("text", {x: x(0), y: H - 8, "text-anchor": x(0) < 60 ? "start" : room ? "middle" : "end"}, `Start, ${clock(m.from)}`), room ? svg("text", {x: W - R, y: H - 8, "text-anchor": "end"}, `Found, ${clock(m.at)}`) : "",
+    svg("text", {x: W - R + 6, y: y(values.at(-1)) + 4, class: "strong"}, `${signed(values.at(-1), 1)}%`));
+  const cross = svg("line", {y1: T, y2: H - B, class: "cross"}), dot = svg("circle", {r: 4.5, class: "dot"}), out = make("output", {className: "num soft"});
+  picture.append(cross, dot);
+  const show = ([t, v], on) => {
+    out.textContent = t === 0 ? `The move began at ${usd(m.prices[0])}` : `${span(Math.abs(t) * 60).replace(".0 ", " ")} ${t < 0 ? "before the start" : "after the start"}: ${signed(v)}%`;
+    dot.setAttribute("cx", x(t)); dot.setAttribute("cy", y(v)); cross.setAttribute("x1", x(t)); cross.setAttribute("x2", x(t)); cross.setAttribute("visibility", on ? "visible" : "hidden");
+  };
+  picture.addEventListener("pointermove", (e) => { const box = picture.getBoundingClientRect(), t = first + ((e.clientX - box.left) / box.width * W - L) / (W - L - R) * (last - first);
+    show(p.reduce((a, b) => Math.abs(b[0] - t) < Math.abs(a[0] - t) ? b : a), true); });
+  picture.addEventListener("pointerleave", () => show(p.at(-1), false));
+  show(p.at(-1), false);
+  return make("div", {className: "chart"}, make("div", {className: "pick"}, out), picture);
+}
+const said = (list) => make("ul", {className: "lines"}, ...list.map((t) => Array.isArray(t) ? make("li", {}, t[0], make("small", {}, t[1])) : make("li", {}, t)));
+const CAUSE = {news: "News", us_report: "A US report", central_bank: "A central bank", politics: "Politics", hack: "A hack", law: "Laws and regulators", funds: "Funds and companies", forced_closing: "Forced closing", large_orders: "Large orders",
+  whole_market: "The whole market moved", thin_market: "Few orders were waiting", unknown: "No cause found"};
+const resting = (points) => points.filter(Boolean).map((p) => [p.text, `Rests on: ${p.facts.join(" ")}`]);  // a statement of the reasoning model, with the facts it named
+function moveReport(m) {
+  const past = m.past, part = (title, list) => list.length ? [make("h3", {}, title), said(list)] : [], r = m.read;
+  return [movePicture(m), ...part("What set it off", m.trigger.map((t) => [t.sure === "unknown" ? t.what : `${SURE[t.sure][1]}: ${t.what}`, t.written ? `${t.proof} Written around that time: ${t.written}.` : t.proof])), ...part("What carried it", m.drivers.map((d) => [d.what, d.proof])),
+    ...(r ? part("What the reasoning model read in the news", [`${CAUSE[r.cause]}${r.cause === "unknown" ? "" : `, ${SURE[r.sure][1].toLowerCase()}`}.`, ...resting([r.why, ...r.story, r.lesson]), ...(r.missing ? [`What it could not see: ${r.missing}`] : [])]) : []),
+    ...part("Who was behind it", m.players), ...part("How it went", [...m.shape, ...m.kept]),
+    ...part("What its signs say", [...m.signs.for.map((t) => `For it: ${t}`), ...m.signs.against.map((t) => `Against it: ${t}`), `Together ${signed(m.score)}. From ${signed(m.line)} on a move is worth joining.`]),
+    ...(past ? part("The past moves most like it", [`After 8 hours ${past.on_8} of ${past.of_8} had gone further, after a day ${past.on_24} of ${past.of_24}. A memory, not a forecast: this failed our test.`,
+      ...past.closest.map((c) => `${c.coin === "BTC" ? "Bitcoin" : "Ether"}, ${day(c.at)}: ${signed(c.percent * 100, 1)}% in ${span(c.minutes * 60)}${c.after_24 === null || c.after_24 === undefined ? "" : `, and ${Math.abs(c.after_24).toFixed(1)} normal days ${c.after_24 >= 0 ? "further" : "back"} a day later`}`)]) : [])];
+}
+function whyPriceMoved(b) {
+  const mine = (b.moves || []).filter((m) => m.coin === coin), stuck = b.crowd ? b.crowd.cases.filter((c) => c.coin === coin) : [], book = b.lessons;
+  const out = [heading("Why price moved", "Every unusual move of the last 30 days: when it began, what may have set it off, who was behind it, and how it held. Written when it was found, then followed for a week.")];
+  out.push(mine.length ? folds(mine.map((m) => opener(m.head, `${when(m.at)}. ${SURE[m.trigger[0].sure][1]}${m.trigger[0].sure === "unknown" ? "" : `: ${m.trigger[0].what}`}`, m.joins ? tag("good", "Worth joining") : tag("", "Left alone"), moveReport(m)))) : make("p", {className: "soft"}, "No unusual move since it started watching."));
+  if (b.crowd) out.push(heading("Small traders against large ones", "Small accounts bet against price on four of five large days. When more of them stand on one side than in 95 of 100 hours of three months, and price still does not come back to them, it tends to go further against them for days."),
+    b.crowd.stand[coin] === null ? make("p", {className: "problem"}, "Their positions can't be read right now.") : make("p", {className: "num now"}, `Now they stand more on the ${b.crowd.stand[coin] >= 0.5 ? "long" : "short"} side than in ${Math.floor(Math.max(b.crowd.stand[coin], 1 - b.crowd.stand[coin]) * 100 + 1e-9)} of 100 hours of the last three months.`),
+    ...(stuck.length ? [folds(stuck.map((c) => { const [head, proof] = c.head.split(": "); return opener(head, when(c.at), tag(c.way > 0 ? "long" : "short", c.way > 0 ? "Speaks for a rise" : "Speaks for a fall"), [said([`${proof[0].toUpperCase()}${proof.slice(1)}.`, ...(c.kept.length ? c.kept : ["Too early to say what became of it."])])]); }))] : []));
+  if (book) out.push(heading("What past moves taught it", `${count(book.moves)} unusual moves since 2020, and every new one is added. The score says how surely a sign points the right way: from 1 it has a say, from 2 it is proven, and it can lose both.`),
+    folds([opener("The signs, best first", `A move is worth joining from ${signed(book.line)} on`, "", [make("ul", {className: "plain-list"}, ...book.signs.map((s) => make("li", {}, make("div", {}, s.for, make("small", {}, `Seen ${count(s.count[0])} times, the opposite ${count(s.count[1])} times.${s.gap === null ? "" : ` Eight hours later price was ${Math.abs(s.gap).toFixed(2)} normal days ${s.gap >= 0 ? "further" : "less far"} on average. Score ${s.t.toFixed(1)}.`}`)), make("b", {className: "says"}, s.proven ? "Proven" : s.speaks ? "Has a say" : "No say"))))]),
+      ...(book.changes.length ? [opener("What changed lately", null, "", [said(book.changes.map((c) => [c.sign, `${c.speaks ? "Won" : "Lost"} its say${c.at ? `, ${when(c.at)}` : ""}. Score ${c.t.toFixed(1)}.`]))])] : [])]));
+  return out;
+}
+
+// The reasoning model: a second opinion that can only make a trade smaller or later.
+const VERDICT = {agree: ["good", "No objection"], hold: ["good", "No objection"], half: ["doing", "Half the size"], halve: ["doing", "Close half"], wait: ["doing", "Wait"]};
+const NEWS_WAY = {up: "Such news usually lifts prices", down: "Such news usually presses prices", unclear: "Which way it pushes is unclear"};
+function secondOpinion(a) {
+  const out = [heading("What the reasoning model says", "A language model reads the news and looks for reasons against a trade. It sees only facts that our program has read, and it can only make a trade smaller or later. Every number and name it writes is compared with those facts. What does not match is thrown away.")];
+  if (!a || !a.on) return [...out, make("p", {className: "soft"}, "Not connected yet. The tested rules decide alone.")];
+  const r = a.record, further = (n) => n === null ? "" : `, price then went ${Math.abs(n).toFixed(1)} normal days ${n >= 0 ? "the trade's way" : "against it"}`;
+  if (a.silent) out.push(make("p", {className: "problem"}, "It did not answer three times in a row. The rules decide alone, and it is asked again after an hour."));
+  out.push(facts([["Cost this month", a.spent === null ? "Not known" : inr(a.spent), a.spent === null ? "its money book can't be read, so it stays silent" : `it stops at ${inr(a.most)}`], ["Questions", count(a.asked), a.thrown ? `${count(a.thrown)} statements thrown away` : "nothing thrown away yet"],
+    ["Its objections", r.objected[0] < r.enough ? "Too few to judge" : r.counts ? "They count" : "No longer count", `${r.objected[0]} with a known result${further(r.objected[1])}. After a yes: ${r.agreed[0]}${further(r.agreed[1])}`]]));
+  if (a.news) out.push(make("h3", {}, `The news as it read it, ${when(a.news.at)}`), a.news.mood ? make("p", {}, a.news.mood.text) : null, a.news.stories.length ? rows(a.news.stories.map((s) => row(s.text, `${s.view ? `Its own view: ${s.view} ` : ""}${s.outlets === 1 ? "One outlet, not confirmed" : `${s.outlets} outlets`}. ${NEWS_WAY[s.push]}.${s.fresh ? " Less than three hours old." : ""}`, tag("", `${s.weight[0].toUpperCase()}${s.weight.slice(1)}`)))) : make("p", {className: "soft"}, "No story that matters."));
+  if (a.looks.length) out.push(make("h3", {}, "Trades it was asked about"), folds(a.looks.map((l) => opener(l.words, `${when(l.at)}. ${l.told}`, tag(...VERDICT[l.verdict]), [said([...resting(l.objections), ...resting([l.against]).map(([t, f]) => [`Strongest point against it: ${t}`, f]), ...resting([l.watch]).map(([t, f]) => [`What would show it is wrong: ${t}`, f]),
+    ...(l.missing ? [`What it could not see: ${l.missing}`] : []), ...l.struck.map((t) => [`Thrown away: ${t}`, "Our program could not find this in the facts."])])]))));
+  if (a.week) out.push(folds([opener("Its look back at the week", when(a.week.at), "", [["What went well", a.week.well], ["What went badly", a.week.badly], ["What a person should check", a.week.check]].flatMap(([t, list]) => list.length ? [make("h3", {}, t), said(resting(list))] : []))]));
+  return out;
+}
+
+const JOB = {direction: "speaks about direction", simulator: "shapes the simulated prices", rules: "matters in its own moment: can change size, timing or type", lines: "helps to place loss lines and targets", exits: "follows an open trade", failed: "failed our test, so it has no say", shown: "shown only, not proven useful"};
+function thinkingPage() {
+  const b = data.market.brain, c = b && !b.error ? b.coins[coin] : null;
+  if (!c || c.error) return [make("h1", {}, "Its thinking"), make("p", {className: "problem"}, b ? `${b.error || c.error}.` : "It has not looked at the market yet.")];
+  const step = (s, k) => make("section", {className: "step"}, make("h2", {}, make("span", {className: "num soft"}, `${k + 1}`), s.title), make("p", {className: "say"}, s.answer), make("ul", {className: "lines"}, ...s.lines.map((t) => make("li", {}, t))),
+    s.check ? make("p", {className: "check"}, make("b", {}, "Check it yourself: "), s.check) : null);
+  const angles = c.families.map((f) => opener(f.name, f.live < f.all ? `${f.all - f.live} of ${f.all} have no data right now` : `${f.all} angles`, f.side ? tag(f.side, SIDE[f.side]) : "", [f.says.length ? make("ul", {className: "lines"}, ...f.says.map(([t, job, waits, on]) => make("li", {}, t, make("small", {}, JOB[job]), on.length ? make("small", {}, `Counts now: ${on.join("; ")}`) : waits.length ? make("small", {}, `Waits for: ${waits.join("; ")}`) : null))) : make("p", {className: "soft"}, "Not in yet.")]));
+  const then = b.account ? b.account.open.filter((t) => t.coin === coin && t.thinking) : [];
+  return [make("section", {className: "answer"}, make("h1", {}, `${COIN[coin]}: ${c.head.toLowerCase()}`), make("p", {}, c.why), make("p", {className: "soft"}, `Its full thinking from ${when(c.thinking.at)}. It thinks everything through again every 15 minutes, and every 5 minutes while there is a strong chance.`)),
+    ...c.thinking.steps.map(step), ...secondOpinion(b.adviser), ...whyPriceMoved(b), heading("Everything it watches", `${c.live} of ${c.angles} angles have data. What they are for:`), rows(Object.entries(JOB).filter(([k]) => c.jobs[k]).map(([k, words]) => row(words[0].toUpperCase() + words.slice(1), "", make("span", {className: "num"}, String(c.jobs[k]))))), folds(angles),
+    then.length ? heading("What it thought when it opened the trades that are open now") : null, then.length ? folds(then.map((t) => opener(t.name, when(t.opened), "", t.thinking.steps.map(step)))) : null];
+}
+
 const marketScreens = {
+  thinking: () => wrap("Its thinking", true, thinkingPage),
+
   market: () => wrap("Market", true, () => {
-    const v = view(), m = v.market, week = v.frames[1], bad = data.market.health.filter((h) => !h.ok).length;
+    const v = view(), m = v.market, week = v.frames[1], all = allSources(), bad = all.filter((h) => !h.ok).length;
     return [make("div", {className: "top"}, make("section", {className: "answer"}, make("h1", {}, v.verdict.headline), beads(week, true), make("p", {}, v.verdict.ticks, " ", tag(...TRUST[week.trust])), make("p", {className: "soft"}, v.verdict.past),
           week.ends ? make("p", {className: "num"}, `Price has to ${week.side === "short" ? "rise above" : "fall below"} ${usd(week.ends)} for this view to stop leaning ${week.side}.`) : null,
           v.verdict.careful ? make("p", {className: "careful"}, v.verdict.careful) : null, make("p", {className: "links"}, make("a", {href: "#checklist", onclick: () => { horizon = "medium"; }}, "See both checklists"), make("a", {href: "#trades"}, "See trade ideas"))),
-        make("section", {className: "brief"}, make("h2", {}, "In short"), make("dl", {className: "num"}, ...v.brief.map((b) => make("div", {}, make("dt", {}, b.topic), make("dd", {}, b.text)))))), guideRow(),
+        make("section", {className: "brief"}, make("h2", {}, "In short"), make("dl", {className: "num"}, ...v.brief.map((b) => make("div", {}, make("dt", {}, b.topic), make("dd", {}, b.text)))))), brainPanel(), guideRow(),
       heading("Short, medium and long term", "Each bead is one check that passed our test on nine years of history. Only the 7-day view has shown an edge on years it had not seen."),
       make("div", {className: "frames"}, ...v.frames.map(frameCard)),
       heading("Trend on each chart", "What each chart looks like now. A picture of the present, not a forecast."), trendStrip(v.trends),
@@ -276,7 +388,7 @@ const marketScreens = {
       m ? heading(`What suited ${m.name.toLowerCase()} markets like this one`, "How simple strategies did in the same kind of market since 2017, after costs. A map for research, not proof.") : heading("Kind of market", "Not enough data to say."),
       m ? playbook(m) : null, two(make("section", {}, make("h2", {}, "Today"), todayBlock()), make("section", {}, make("h2", {}, "Prices worth knowing"), ladder(v))),
       two(make("section", {}, make("h2", {}, "What traders are doing"), rows(v.crowd.map((c) => row(c.name, c.detail, make("span", {className: "num"}, c.value))))), make("section", {}, make("h2", {}, "What option prices say"), optionFacts(v.options))),
-      make("p", {className: "sources"}, make("a", {href: "#sources"}, bad ? `${bad} of ${data.market.health.length} sources are out of date` : `All ${data.market.health.length} sources are up to date`), ` Updated ${clock(data.market.at)}.`)];
+      make("p", {className: "sources"}, make("a", {href: "#sources"}, bad ? `${bad} of ${all.length} sources are out of date` : `All ${all.length} sources are up to date`), ` Updated ${clock(data.market.at)}.`)];
   }),
 
   checklist: () => wrap("Checklist", true, () => {
@@ -300,7 +412,7 @@ const marketScreens = {
       rest.length ? heading(good.length ? "The others" : "Closest to passing", "Open one to see its orders and which rule it fails.") : null, rest.length ? folds(rest.slice(0, 4).map((i) => ideaRow(i, false))) : null,
       rest.length > 4 ? heading("The rest of the menu") : null, rest.length > 4 ? folds(rest.slice(4).map((i) => ideaRow(i, false))) : null,
       ...t.problems.map((p) => make("p", {className: "problem"}, `Not priced: ${p}.`)),
-      make("p", {className: "lead"}, "How the average is worked out: each trade is settled at 100 equally likely prices, taken from how far price really moved in the past and centred on today's price. When the 7-day view leans, we add only half of what such a lean was really worth before. We repeat that with the moves options expect and with the moves of recent weeks, and count the worst answer.")];
+      make("p", {className: "lead"}, "How the average is worked out: each trade is settled at 100 equally likely prices, taken from how far price really moved in the past and centred on today's price. When the 7-day view leans, we add only half of what such a lean was really worth before. We repeat that with the moves options expect and with the moves of recent weeks. Last, we take the option market's own prices as right: then an option trade costs its spread and fees, and only a tested lean can earn more. The worst answer counts.")];
   }),
 
   news: () => wrap("News", false, () => {
@@ -317,7 +429,7 @@ const marketScreens = {
   }),
 
   sources: () => wrap("Data sources", false, () => [make("h1", {}, "Where the numbers come from"), make("p", {className: "lead"}, "When a source goes quiet its last answer is kept for a while, then dropped. Checks that need it say “no data” and tick neither side."),
-    rows(data.market.health.map((h) => row(h.name, `${h.source}${h.age === null ? "" : h.age < 60 ? ", less than a minute ago" : `, ${span(h.age)} ago`}${h.error ? `. ${h.error}` : ""}`, h.ok ? tag("good", "Up to date") : tag("bad", "Out of date")))),
+    rows(allSources().map((h) => row(h.name, `${h.source}${h.age === null ? "" : h.age < 60 ? ", less than a minute ago" : `, ${span(h.age)} ago`}${h.error ? `. ${h.error}` : ""}`, h.ok ? tag("good", "Up to date") : tag("bad", "Out of date")))),
     heading("Credits", "Free sources, used under their own terms for private research. Nothing here is passed on or sold."), rows(CREDITS.map(([name, link, note]) => row(make("a", {href: link, target: "_blank", rel: "noopener noreferrer"}, name), note))),
-    heading("Not covered yet"), rows([row("Money going in and out of Bitcoin funds (ETFs)", "We found no free source we are allowed to read and can depend on."), row("Forced selling (liquidations)", "Needs a live recording of its own."), row("Forecast models and a written news summary", "Planned. A model joins only after it beats the simple checks above.")])]),
+    heading("Not covered yet"), rows([row("Money going in and out of Bitcoin funds (ETFs)", "We found no free source we are allowed to read and can depend on."), row("Forecast models and a written news summary", "Planned. A model joins only after it beats the simple checks above.")])]),
 };
