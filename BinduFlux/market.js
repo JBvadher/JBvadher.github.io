@@ -271,6 +271,45 @@ const allSources = () => {
 // ------------------------------------------------------------------ BinduFlux AI
 const inr = (n) => (n < 0 ? "\u2212" : "") + "\u20b9" + Math.abs(Math.round(n)).toLocaleString("en-IN");
 const DO = {Hold: "", Open: "good", Add: "good", Reduce: "doing", Exit: "doing"};
+// Its last twelve hours: one block for each quarter of an hour, up for a rise and down for a fall. The tall ones are trades, the others only leanings.
+const BLOCK = {up: ["is-long", -24, 24, "In a trade that earns if price rises"], down: ["is-short", 0, 24, "In a trade that earns if price falls"], flat: ["is-none", -12, 24, "In a trade that needs no direction"],
+  "lean-up": ["is-long", -1, 1, "Waited, its signs leaned up"], "lean-down": ["is-short", 0, 1, "Waited, its signs leaned down"], none: ["is-none", -2, 4, "Waited, no clear side"]};
+const blockOf = (d) => d.way === null ? {long: "lean-up", short: "lean-down"}[d.side] || "none" : d.way > 0 ? "up" : d.way < 0 ? "down" : "flat";
+function decisionBar(list) {
+  const N = 48, QUARTER = 900, tight = innerWidth < 720, W = tight ? 330 : 1000, wide = W / N, mid = 34, H = 80;
+  const newest = Math.floor(data.market.at / QUARTER) * QUARTER, at = (k) => newest - (N - 1 - k) * QUARTER, by = new Map(list.map((d) => [d.at, d])), hour = (s) => ist(s, {hour: "numeric", minute: "2-digit"});
+  const kinds = Object.keys(BLOCK).filter((k) => list.some((d) => blockOf(d) === k)), acted = list.some((d) => d.acted);
+  const picture = svg("svg", {viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `Its decisions of the last 12 hours, in quarters of an hour. ${kinds.map((k) => `${BLOCK[k][3]}: ${list.filter((d) => blockOf(d) === k).length}`).join(". ")}.`});
+  const mark = svg("rect", {y: 2, width: wide, height: 62, rx: 2, class: "chosen", visibility: "hidden"});
+  picture.append(mark, svg("line", {x1: 0, x2: W, y1: mid, y2: mid, class: "grid"}));
+  for (let k = 0; k < N; k++) {
+    const d = by.get(at(k)), [kind, up, tall] = d ? BLOCK[blockOf(d)] : [], size = d && tall === 1 ? 5 + 11 * Math.min(1, Math.abs(d.lean) / 0.5) : 1;   // a leaning is as tall as it is strong
+    if (d) picture.append(svg("rect", {x: k * wide + 1, y: mid + up * size, width: wide - 2, height: tall * size, rx: 1.5, class: kind}));
+    if (d && d.acted) picture.append(svg("circle", {cx: (k + 0.5) * wide, cy: 5, r: 3, class: "acted"}));
+    if (k % (tight ? 16 : 8) === 0) picture.append(svg("text", {x: k * wide + 1, y: H - 4}, hour(at(k))));
+  }
+  picture.append(svg("text", {x: W, y: H - 4, "text-anchor": "end"}, "now"));
+  const out = make("p", {className: "told num"}), idle = "Point at a block, or tap it, to read what it decided.";
+  const show = (e) => { const box = picture.getBoundingClientRect(), k = Math.min(N - 1, Math.max(0, Math.floor((e.clientX - box.left) / box.width * N))), d = by.get(at(k));
+    out.textContent = d ? `${hour(d.at)}: ${d.head}. ${d.why} ${BLOCK[blockOf(d)][3]}.` : `${hour(at(k))}: nothing is written down for this quarter of an hour.`;
+    mark.setAttribute("x", k * wide); mark.setAttribute("visibility", "visible"); };
+  picture.addEventListener("pointermove", show); picture.addEventListener("pointerdown", show);
+  picture.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse") { out.textContent = idle; mark.setAttribute("visibility", "hidden"); } });
+  out.textContent = idle;
+  return [make("h3", {}, "Its last decisions"), make("p", {className: "soft"}, `One block for every 15 minutes, newest on the right. The tallest are trades. A smaller one shows how strongly its signs leaned while it waited.${list[0].at > at(0) ? ` Written down since ${when(list[0].at)}.` : ""}`), make("div", {className: "decisions"}, picture),
+    make("p", {className: "keys soft"}, ...kinds.map((k) => make("span", {}, make("i", {className: "key " + k, ariaHidden: "true"}), BLOCK[k][3])), acted ? make("span", {}, make("i", {className: "key acted", ariaHidden: "true"}), "Opened, changed or closed a trade") : null), out];
+}
+// The same in words, newest first. Quarters in which nothing changed are one line.
+function decisionWords(list) {
+  const out = [], hour = (s) => ist(s, {hour: "numeric", minute: "2-digit"});
+  for (const d of [...list].reverse()) {
+    const last = out.at(-1), kind = blockOf(d);
+    if (last && !d.acted && !last.acted && last.kind === kind && last.head === d.head && last.from === d.at + 900) last.from = d.at;
+    else out.push({...d, kind, from: d.at});
+  }
+  return said(out.map((d) => [`${hour(d.from)} to ${hour(d.at + 900)}: ${d.head}`, `${d.why} ${BLOCK[d.kind][3]}.`]));
+}
+
 function brainPanel() {
   const b = data.market.brain, box = (...kids) => make("section", {className: "brain"}, make("h2", {}, "BinduFlux AI says"), ...kids);
   if (!b) return box(make("p", {className: "soft"}, "It has not looked at the market yet."));
@@ -280,15 +319,16 @@ function brainPanel() {
   if (c.error || !a) return box(...alarms, make("p", {className: "problem"}, `${c.error || "The practice account can't be shown right now"}.`), held);
   const old = data.market.at - b.at > 900;
   const lines = c.change.map((x) => make("li", {}, typeof x === "string" ? x : `${x.text} ${when(x.at)}.`));
-  const best = c.best;
+  const best = c.best, past = c.decisions || [];
   const reasons = [c.notes.length ? rows(c.notes.map(([what, then]) => row(what, then))) : make("p", {className: "soft"}, "Nothing special about this moment."),
     best ? make("h3", {}, "Best trade on its list") : null,
     best ? facts([[best.name, best.kind, `Earns if ${best.hope}: ${best.legs}`], ["Ends with a profit", count100(best.win), `in ${count(best.played)} simulated price paths`], ["Average result", Math.abs(best.average) < 0.005 ? "About \u20b90" : `${best.average > 0 ? "+" : ""}${inr(best.average * 100)}`, "for every \u20b9100 at risk, after costs"], ["Usual length", span(best.hours * 3600)]]) : null].filter(Boolean);
   const book = [facts([["Account", inr(a.equity), `started with ${inr(a.start)}`], ["At risk now", inr(a.risk)], ["Trades in 7 days", String(a.week), "it aims for 2 or more"], ["Finished trades", String(a.finished), a.finished ? `${a.won} made money` : "none yet"]]),
     a.closed.length ? make("h3", {}, "Last finished") : null, a.closed.length ? rows(a.closed.map((t) => row(`${t.name}, ${COIN[t.coin]}`, `${t.kind}. Closed ${when(t.closed)}: ${t.reason}.`, make("span", {className: "num"}, inr(t.result))))) : null].filter(Boolean);
   return box(...alarms, make("p", {className: "say"}, c.head), make("p", {}, c.why), c.strong ? make("p", {className: "careful"}, `Strong chance. ${c.strong}.`) : null, old ? make("p", {className: "problem"}, `This is from ${when(b.at)} and may be out of date.`) : null,
+    ...(past.length ? decisionBar(past) : []), make("p", {className: "soft"}, `It looks at the market every minute. It searches all trades again every 15 minutes, and every 5 minutes while there is a strong chance. Last search: ${when(c.thinking.at)}.`),
     held, make("h3", {}, "What would change this"), make("ul", {className: "lines"}, ...lines),
-    folds([opener("Reasons and best trade", null, c.side ? tag(c.side, `Leans ${c.side}`) : tag("", "No clear side"), reasons), opener("Practice account", null, make("span", {className: "num"}, inr(a.equity)), book)]), make("p", {className: "links"}, make("a", {href: "#thinking"}, "See its full thinking, step by step")),
+    folds([opener("Reasons and best trade", null, c.side ? tag(c.side, `Leans ${c.side}`) : tag("", "No clear side"), reasons), ...(past.length ? [opener("Its last decisions in words", null, "", [decisionWords(past)])] : []), opener("Practice account", null, make("span", {className: "num"}, inr(a.equity)), book)]), make("p", {className: "links"}, make("a", {href: "#thinking"}, "See its full thinking, step by step")),
     make("p", {className: "soft"}, "Practice money only, no real orders. Not yet proven to make money."));
 }
 
@@ -377,13 +417,13 @@ const marketScreens = {
 
   market: () => wrap("Market", true, () => {
     const v = view(), m = v.market, week = v.frames[1], all = allSources(), bad = all.filter((h) => !h.ok).length;
-    return [make("div", {className: "top"}, make("section", {className: "answer"}, make("h1", {}, v.verdict.headline), beads(week, true), make("p", {}, v.verdict.ticks, " ", tag(...TRUST[week.trust])), make("p", {className: "soft"}, v.verdict.past),
+    return [make("section", {className: "first"}, heading("Trend on each chart", "What each chart looks like now. A picture of the present, not a forecast."), trendStrip(v.trends)),
+      make("div", {className: "top"}, make("section", {className: "answer"}, make("h1", {}, v.verdict.headline), beads(week, true), make("p", {}, v.verdict.ticks, " ", tag(...TRUST[week.trust])), make("p", {className: "soft"}, v.verdict.past),
           week.ends ? make("p", {className: "num"}, `Price has to ${week.side === "short" ? "rise above" : "fall below"} ${usd(week.ends)} for this view to stop leaning ${week.side}.`) : null,
           v.verdict.careful ? make("p", {className: "careful"}, v.verdict.careful) : null, make("p", {className: "links"}, make("a", {href: "#checklist", onclick: () => { horizon = "medium"; }}, "See both checklists"), make("a", {href: "#trades"}, "See trade ideas"))),
         make("section", {className: "brief"}, make("h2", {}, "In short"), make("dl", {className: "num"}, ...v.brief.map((b) => make("div", {}, make("dt", {}, b.topic), make("dd", {}, b.text)))))), brainPanel(), guideRow(),
       heading("Short, medium and long term", "Each bead is one check that passed our test on nine years of history. Only the 7-day view has shown an edge on years it had not seen."),
       make("div", {className: "frames"}, ...v.frames.map(frameCard)),
-      heading("Trend on each chart", "What each chart looks like now. A picture of the present, not a forecast."), trendStrip(v.trends),
       heading("Price, and how far it usually gets in a week", "The shaded area is where price ends 8 times in 10, the darker part 5 in 10. The bars below show what the 7-day view said each day."), priceChart(v),
       m ? heading(`What suited ${m.name.toLowerCase()} markets like this one`, "How simple strategies did in the same kind of market since 2017, after costs. A map for research, not proof.") : heading("Kind of market", "Not enough data to say."),
       m ? playbook(m) : null, two(make("section", {}, make("h2", {}, "Today"), todayBlock()), make("section", {}, make("h2", {}, "Prices worth knowing"), ladder(v))),
