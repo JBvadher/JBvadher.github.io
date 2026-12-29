@@ -319,7 +319,7 @@ function brainPanel() {
   if (c.error || !a) return box(...alarms, make("p", {className: "problem"}, `${c.error || "The practice account can't be shown right now"}.`), held);
   const old = data.market.at - b.at > 900;
   const lines = c.change.map((x) => make("li", {}, typeof x === "string" ? x : `${x.text} ${when(x.at)}.`));
-  const best = c.best, past = c.decisions || [];
+  const best = c.best, past = c.decisions || [], news = b.adviser && b.adviser.news;
   const reasons = [c.notes.length ? rows(c.notes.map(([what, then]) => row(what, then))) : make("p", {className: "soft"}, "Nothing special about this moment."),
     best ? make("h3", {}, "Best trade on its list") : null,
     best ? facts([[best.name, best.kind, `Earns if ${best.hope}: ${best.legs}`], ["Ends with a profit", count100(best.win), `in ${count(best.played)} simulated price paths`], ["Average result", Math.abs(best.average) < 0.005 ? "About \u20b90" : `${best.average > 0 ? "+" : ""}${inr(best.average * 100)}`, "for every \u20b9100 at risk, after costs"], ["Usual length", span(best.hours * 3600)]]) : null].filter(Boolean);
@@ -327,7 +327,7 @@ function brainPanel() {
     a.closed.length ? make("h3", {}, "Last finished") : null, a.closed.length ? rows(a.closed.map((t) => row(`${t.name}, ${COIN[t.coin]}`, `${t.kind}. Closed ${when(t.closed)}: ${t.reason}.`, make("span", {className: "num"}, inr(t.result))))) : null].filter(Boolean);
   return box(...alarms, make("p", {className: "say"}, c.head), make("p", {}, c.why), c.strong ? make("p", {className: "careful"}, `Strong chance. ${c.strong}.`) : null, old ? make("p", {className: "problem"}, `This is from ${when(b.at)} and may be out of date.`) : null,
     ...(past.length ? decisionBar(past) : []), make("p", {className: "soft"}, `It looks at the market every minute. It searches all trades again every 15 minutes, and every 5 minutes while there is a strong chance. Last search: ${when(c.thinking.at)}.`),
-    held, make("h3", {}, "What would change this"), make("ul", {className: "lines"}, ...lines),
+    news && news.mood && data.market.at - news.at < 86400 ? make("p", {}, `The news as its reasoning model read it, ${when(news.at)}: ${news.mood.text}`) : null, held, make("h3", {}, "What would change this"), make("ul", {className: "lines"}, ...lines),
     folds([opener("Reasons and best trade", null, c.side ? tag(c.side, `Leans ${c.side}`) : tag("", "No clear side"), reasons), ...(past.length ? [opener("Its last decisions in words", null, "", [decisionWords(past)])] : []), opener("Practice account", null, make("span", {className: "num"}, inr(a.equity)), book)]), make("p", {className: "links"}, make("a", {href: "#thinking"}, "See its full thinking, step by step")),
     make("p", {className: "soft"}, "Practice money only, no real orders. Not yet proven to make money."));
 }
@@ -373,7 +373,7 @@ function whyPriceMoved(b) {
   const mine = (b.moves || []).filter((m) => m.coin === coin), stuck = b.crowd ? b.crowd.cases.filter((c) => c.coin === coin) : [], book = b.lessons;
   const out = [heading("Why price moved", "Every unusual move of the last 30 days: when it began, what may have set it off, who was behind it, and how it held. Written when it was found, then followed for a week.")];
   out.push(mine.length ? folds(mine.map((m) => opener(m.head, `${when(m.at)}. ${SURE[m.trigger[0].sure][1]}${m.trigger[0].sure === "unknown" ? "" : `: ${m.trigger[0].what}`}`, m.joins ? tag("good", "Worth joining") : tag("", "Left alone"), moveReport(m)))) : make("p", {className: "soft"}, "No unusual move since it started watching."));
-  if (b.crowd) out.push(heading("Small traders against large ones", "Small accounts bet against price on four of five large days. When more of them stand on one side than in 95 of 100 hours of three months, and price still does not come back to them, it tends to go further against them for days."),
+  if (b.crowd) out.push(heading("Small traders against large ones", "Small accounts means all accounts that trade futures at Binance: each counts once, whatever its size, so the many small ones decide. They bet against price on four of five large days. When more of them stand on one side than in 95 of 100 hours of three months, and price still does not come back to them, it tends to go further against them for days."),
     b.crowd.stand[coin] === null ? make("p", {className: "problem"}, "Their positions can't be read right now.") : make("p", {className: "num now"}, `Now they stand more on the ${b.crowd.stand[coin] >= 0.5 ? "long" : "short"} side than in ${Math.floor(Math.max(b.crowd.stand[coin], 1 - b.crowd.stand[coin]) * 100 + 1e-9)} of 100 hours of the last three months.`),
     ...(stuck.length ? [folds(stuck.map((c) => { const [head, proof] = c.head.split(": "); return opener(head, when(c.at), tag(c.way > 0 ? "long" : "short", c.way > 0 ? "Speaks for a rise" : "Speaks for a fall"), [said([`${proof[0].toUpperCase()}${proof.slice(1)}.`, ...(c.kept.length ? c.kept : ["Too early to say what became of it."])])]); }))] : []));
   if (book) out.push(heading("What past moves taught it", `${count(book.moves)} unusual moves since 2020, and every new one is added. The score says how surely a sign points the right way: from 1 it has a say, from 2 it is proven, and it can lose both.`),
@@ -399,6 +399,29 @@ function secondOpinion(a) {
   return out;
 }
 
+// The choices it did not take, and the same brain with one rule changed. Every number is for each ₹100 at risk, or in rupees for a whole account.
+const WAY = {same: "What it did", hour: "The same trade, one hour later", four: "The same trade, four hours later", other: "The other type: a future for options, or options for a future", day: "The same trade, closed after a day",
+  lines: "The same trade, left alone until its loss line, target or end", against: "The opposite direction, left alone as well"};
+const gained = (x) => `${Math.round(100 * x) < 0 ? "\u2212" : "+"}\u20b9${Math.abs(Math.round(100 * x))}`;
+function whatIf(w) {
+  if (!w) return [];
+  const out = [heading("What if it had chosen otherwise?", "For every trade that it opens, its other choices are fixed in the same minute. All of them are followed at the same prices and costs. Every amount is for each \u20b9100 at risk. Nothing here can touch the practice account, and no rule changes by itself.")];
+  if (w.since === null) return [...out, make("p", {className: "soft"}, "It begins with its next look at the market.")];
+  const line = (words, m, had = m[0]) => m[2] === null ? null : row(words, `${count(m[0])} finished, begun on ${count(m[1])} ${m[1] === 1 ? "day" : "days"}. ${had < w.enough ? "Too early to say." : `Give or take \u20b9${Math.round(100 * m[3])}.`}`, make("span", {className: "num"}, gained(m[2])));
+  const known = [line("What it did", w.same), ...Object.entries(w.ways).map(([k, m]) => line(`${WAY[k]}: more or less than what it did`, m)), line("Its direction against the opposite one", w.direction), line("The first trade on its list against the last one", w.choosing, w.choosing[1]),
+    line("The first trade on its list against what its odds promised", w.stated, w.stated[1]), line("What the objections of the reasoning model saved", w.saved)].filter(Boolean);
+  out.push(known.length ? rows(known) : make("p", {className: "soft"}, `It follows ${count(w.open)} choices since ${when(w.since)}. A choice counts a week after it began, because losers end sooner than winners. So the first numbers come then.`));
+  if (w.cases.length) out.push(folds(w.cases.map((c) => opener(c.name, `${COIN[c.coin]}, ${when(c.at)}${c.about === "objection" ? `. The reasoning model wanted it ${c.share ? "smaller" : "later"}: ${c.said}` : ""}`, "",
+    [rows(Object.keys(WAY).filter((k) => k in c.stated || k in c.results).map((k) => { const r = c.results[k]; return row(c.about === "objection" ? "The trade at its full size" : WAY[k], r === undefined ? "Still open" : r === null ? "It could not be had any more" : `Ended ${when(r.at)}: ${r.why}`, r ? make("span", {className: "num"}, gained(r.made)) : ""); }))]))));
+  return out;
+}
+function sideAccounts(list, held) {
+  if (!list || !list.length) return [];
+  return [heading("The same brain with one rule changed", `Each side account began as a copy of the practice account, ${when(list[0].since)}. One account for each is a hint, not a proof. Simply holding a coin is the plainest comparison, but its value swings far more.`),
+    rows([row("The practice account itself", "Since the same moment", make("span", {className: "num"}, inr(list[0].main))), ...list.map((x) => row(x.words, `${count(x.finished)} finished ${x.finished === 1 ? "trade" : "trades"}, ${count(x.won)} won, ${count(x.open)} open`, make("span", {className: "num"}, inr(x.made)))),
+      ...Object.entries(held).map(([k, made]) => row(`Simply holding ${COIN[k]}`, "All the money in it since the same moment, before costs", make("span", {className: "num"}, inr(made))))])];
+}
+
 const JOB = {direction: "speaks about direction", simulator: "shapes the simulated prices", rules: "matters in its own moment: can change size, timing or type", lines: "helps to place loss lines and targets", exits: "follows an open trade", failed: "failed our test, so it has no say", shown: "shown only, not proven useful"};
 function thinkingPage() {
   const b = data.market.brain, c = b && !b.error ? b.coins[coin] : null;
@@ -408,7 +431,7 @@ function thinkingPage() {
   const angles = c.families.map((f) => opener(f.name, f.live < f.all ? `${f.all - f.live} of ${f.all} have no data right now` : `${f.all} angles`, f.side ? tag(f.side, SIDE[f.side]) : "", [f.says.length ? make("ul", {className: "lines"}, ...f.says.map(([t, job, waits, on]) => make("li", {}, t, make("small", {}, JOB[job]), on.length ? make("small", {}, `Counts now: ${on.join("; ")}`) : waits.length ? make("small", {}, `Waits for: ${waits.join("; ")}`) : null))) : make("p", {className: "soft"}, "Not in yet.")]));
   const then = b.account ? b.account.open.filter((t) => t.coin === coin && t.thinking) : [];
   return [make("section", {className: "answer"}, make("h1", {}, `${COIN[coin]}: ${c.head.toLowerCase()}`), make("p", {}, c.why), make("p", {className: "soft"}, `Its full thinking from ${when(c.thinking.at)}. It thinks everything through again every 15 minutes, and every 5 minutes while there is a strong chance.`)),
-    ...c.thinking.steps.map(step), ...secondOpinion(b.adviser), ...whyPriceMoved(b), heading("Everything it watches", `${c.live} of ${c.angles} angles have data. What they are for:`), rows(Object.entries(JOB).filter(([k]) => c.jobs[k]).map(([k, words]) => row(words[0].toUpperCase() + words.slice(1), "", make("span", {className: "num"}, String(c.jobs[k]))))), folds(angles),
+    ...c.thinking.steps.map(step), ...secondOpinion(b.adviser), ...whatIf(b.whatif), ...sideAccounts(b.sides, b.holding || {}), ...whyPriceMoved(b), heading("Everything it watches", `${c.live} of ${c.angles} angles have data. What they are for:`), rows(Object.entries(JOB).filter(([k]) => c.jobs[k]).map(([k, words]) => row(words[0].toUpperCase() + words.slice(1), "", make("span", {className: "num"}, String(c.jobs[k]))))), folds(angles),
     then.length ? heading("What it thought when it opened the trades that are open now") : null, then.length ? folds(then.map((t) => opener(t.name, when(t.opened), "", t.thinking.steps.map(step)))) : null];
 }
 
