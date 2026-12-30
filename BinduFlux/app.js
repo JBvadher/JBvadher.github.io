@@ -115,11 +115,12 @@ function chart() {
   return box;
 }
 
+const feedPipes = () => stage("pipes", pipes, data.collector.streams.map((x) => ({name: STREAMS[x.name]?.[0] || x.name, working: x.working && data.collector.age <= 60})), health()[1], "pipes");
 const screens = {
   overview() {
     const r = data.roadmap, t = data.tasks, proven = r.error ? 0 : r.gate.filter((g) => g.status === "VERIFIED").length;
     return [make("h1", {}, health()[1]), make("p", {className: "lead"}, r.error ? "" : `Phase 1 of ${r.phases.length}: trustworthy market data. ${proven} of ${r.gate.length} checks for this phase are proven.`),
-      quotes(), make("h2", {}, "Price history we hold"), chart(),
+      quotes(), data.collector.error ? missing(data.collector) : feedPipes(), make("h2", {}, "Price history we hold"), chart(),
       ...(t.error ? [missing(t)] : [make("div", {className: "two"},
         make("section", {}, make("h2", {}, "Waiting for you"), t.yours.length ? rows(t.yours.map((x) => opener(x.ask, null, "", x.details.Why ? explained(x.details, ["Why", "What to do", "How", "Then"]) : [make("p", {}, "No further details written yet. Ask in the chat.")]))) : make("p", {className: "soft"}, "Nothing right now.")),
         make("section", {}, make("h2", {}, "What Claude does next"), rows(t.mine.map((m) => row(m.task, "", status(m.status))))))])];
@@ -128,7 +129,7 @@ const screens = {
     const c = data.collector, g = data.gaps, s = data.stored;
     if (c.error) return [make("h1", {}, "Live data"), missing(c)];
     return [make("h1", {}, health()[1]), make("p", {className: "lead"}, "We record every message from Delta Exchange India as it arrives. Option quotes can't be downloaded later, so any we miss are gone for good. Recording runs on our AWS server, and finished files are copied to separate storage every five minutes."),
-      make("h2", {}, "Feeds"), rows(c.streams.map((x) => row(STREAMS[x.name]?.[0] || x.name, `${STREAMS[x.name]?.[1] || ""}. ${count(x.received)} messages, ${x.reconnects} ${x.reconnects === 1 ? "reconnection" : "reconnections"}`, c.age > 60 ? tag("bad", "Stopped") : x.working ? tag("good", "Recording") : tag("bad", "Not receiving")))),
+      feedPipes(), make("h2", {}, "Feeds"), rows(c.streams.map((x) => row(STREAMS[x.name]?.[0] || x.name, `${STREAMS[x.name]?.[1] || ""}. ${count(x.received)} messages, ${x.reconnects} ${x.reconnects === 1 ? "reconnection" : "reconnections"}`, c.age > 60 ? tag("bad", "Stopped") : x.working ? tag("good", "Recording") : tag("bad", "Not receiving")))),
       make("h2", {}, "Interruptions"), ...(g.error ? [missing(g)] : [make("p", {className: "lead"}, `${g.count} interruptions, ${span(g.seconds)} in total across all feeds. Recording last started ${clock(g.started)}.`), make("p", {}, " "),
         g.latest.length ? rows(g.latest.map((x) => row(STREAMS[x.stream]?.[0] || x.stream, clock(x.at), make("span", {className: "num soft"}, span(x.seconds))))) : ""]),
       make("h2", {}, "Storage"), s.error ? missing(s) : rows([row("Live recording so far", "Compressed, on the AWS server", make("span", {className: "num"}, size(s.live_bytes))), row("Downloaded history", "", make("span", {className: "num"}, size(s.history_bytes))), row("Free space left", "Recording stops safely below 2 GB", make("span", {className: "num"}, `${Math.round(c.free_gb)} GB`))])];
@@ -147,6 +148,7 @@ const screens = {
     const r = data.roadmap;
     if (r.error) return [make("h1", {}, "Roadmap"), missing(r)];
     return [make("h1", {}, "Roadmap"), make("p", {className: "lead"}, "We move to the next phase only when every check below is proven and you approve it."),
+      make("ol", {className: "journey"}, ...r.phases.map((p) => make("li", {className: p.phase === "1" ? "here" : ""}, make("b", {className: "num"}, p.phase), make("span", {}, p.outcome)))), make("p", {className: "gate-dots", role: "img", ariaLabel: `${r.gate.filter((g) => g.status === "VERIFIED").length} of ${r.gate.length} checks proven`}, ...r.gate.map((g) => make("i", {className: g.status === "VERIFIED" ? "yes" : g.status === "IMPLEMENTED" || g.status === "IN PROGRESS" ? "half" : ""}))),
       make("h2", {}, "Phase 1 checks"), rows(r.gate.map((g) => row(g.name, "", status(g.status)))),
       make("h2", {}, "All phases"), rows(r.phases.map((p) => row(`${p.phase}. ${p.outcome}`, "", p.phase === "1" ? tag("doing", "We are here") : tag("", "Later"))))];
   },
@@ -166,27 +168,142 @@ const screens = {
 };
 
 Object.assign(screens, marketScreens);
-const PROJECT = ["overview", "live", "history", "roadmap", "account"];
-let shown = "";
+const PROJECT = ["overview", "live", "history", "roadmap", "activity", "sources", "account"];
+const NAMES = {market: "Market", checklist: "Checklist", thinking: "BinduFlux AI", trades: "Trades", news: "News", overview: "Project overview", live: "Live data", history: "History", roadmap: "Roadmap", activity: "Activity", sources: "Data sources", account: "Account"};
+let shown = "", sheetKey = null;
+
+// The two coins, always at hand. Only the digits that changed move, so the price on show is always a real one.
+function coinSwitch() {
+  const m = data.market, box = $("#coins");
+  if (!m || m.error) { box.replaceChildren(); return; }
+  for (const c of Object.keys(COIN)) {
+    let b = $(`[data-coin=${c}]`, box);
+    if (!b) { b = make("button", {type: "button", onclick: () => { coin = c; picked = choice = null; render(); }}, make("span", {}, make("em", {}, COIN[c]), make("abbr", {title: COIN[c]}, c)), make("b", {className: "num"}), make("small", {className: "num"})); b.dataset.coin = c; box.append(b); }
+    const v = m.coins[c], price = v.error ? "no data" : usd(v.now ? v.now.price : v.price), digits = $("b", b);
+    if (digits.textContent !== price) { const old = digits.textContent; digits.replaceChildren(...[...price].map((d, k) => make("i", {className: old && old.at(k - price.length) !== d ? "turn" : ""}, d))); }
+    $("small", b).textContent = v.now ? change(v.now.change) + " in a day" : "";
+    b.setAttribute("aria-pressed", c === coin);
+  }
+}
+
+// The golden point travels from the old screen to the new one.
+function heartOf(root) {
+  for (const box of root.querySelectorAll(".stage")) { const s = stages.get(box.dataset.stage), h = s && s.w && s.art.heart, b = box.getBoundingClientRect(); if (h && b.top + h[1] > 0 && b.top + h[1] < innerHeight) return [b.left + h[0], b.top + h[1]]; }
+  return null;
+}
+function fly(from) {
+  if (Motion.still || !from) return;
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    const to = heartOf($("#screen")), dot = $("#bindu");
+    if (!to) return;
+    dot.hidden = false;
+    const mid = [(from[0] + to[0]) / 2, Math.min(from[1], to[1]) - 60], put = ([x, y], k) => ({transform: `translate(${x}px, ${y}px) scale(${k})`});
+    dot.animate([put(from, 1), {...put(mid, 1.7), offset: 0.5}, put(to, 1)], {duration: 620, easing: "cubic-bezier(.5,0,.2,1)"}).onfinish = () => { dot.hidden = true; };
+  }));
+}
 
 function render() {
   if (!data) return;
-  const name = screens[location.hash.slice(1)] ? location.hash.slice(1) : "market", root = $("#screen"), inner = PROJECT.includes(name);
+  const name = screens[location.hash.slice(1)] ? location.hash.slice(1) : "market", root = $("#screen"), inner = PROJECT.includes(name), same = shown === name;
   const mark = (a, on) => on ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
-  for (const a of document.querySelectorAll("header nav a")) mark(a, a.hash === "#" + name || (a.hash === "#overview" && inner));
-  for (const a of document.querySelectorAll("#inner a, footer a")) mark(a, a.hash === "#" + name);
-  // a refresh must not close what someone has open, nor take the keyboard away from where they are
-  const same = shown === name, stops = () => [...root.querySelectorAll("a, button, input, summary")];
-  const open = new Set(same ? [...root.querySelectorAll("details[open]")].map((d) => d.dataset.key) : []), at = same ? stops().indexOf(document.activeElement) : -1;
+  for (const a of document.querySelectorAll("#dock a")) mark(a, a.hash === "#" + name || (a.hash === "#overview" && inner));
+  for (const a of document.querySelectorAll("#inner a")) mark(a, a.hash === "#" + name);
+  // a refresh must not close what someone has open, move what they scrolled, nor take the keyboard away from where they are
+  const stops = () => [...root.querySelectorAll("a, button, input, summary, [tabindex]")], kept = new Map(same ? [...root.querySelectorAll("[data-keep]")].map((e) => [e.dataset.keep, e.scrollLeft]) : []);
+  const open = new Set(same ? [...root.querySelectorAll("details[open]")].map((d) => d.dataset.key) : []), at = same ? stops().indexOf(document.activeElement) : -1, top = scrollY;
+  drawers.clear();
+  $("#gate").hidden = true; $("#app").hidden = false; $("#inner").hidden = !inner;
+  document.documentElement.dataset.screen = name;
   root.replaceChildren(...screens[name]());
+  root.classList.toggle("enter", !same);
   for (const d of root.querySelectorAll("details")) if (open.has(d.dataset.key)) d.open = true;
+  for (const e of root.querySelectorAll("[data-keep]")) if (kept.has(e.dataset.keep)) e.scrollLeft = kept.get(e.dataset.keep);
+  if (same && scrollY !== top) scrollTo({top, behavior: "instant"});
   if (at >= 0) stops()[at]?.focus({preventScroll: true});
   shown = name;
-  $("#inner").hidden = !inner; $("#gate").hidden = true; $("#app").hidden = false;
+  if (inner && !same) $("#inner [aria-current]").scrollIntoView({block: "nearest", inline: "center", behavior: "instant"});
+  for (const [key, s] of stages) if (key.includes(" ") && !s.box.isConnected) { seen.unobserve(s.box); sized.unobserve(s.box); stages.delete(key); }   // pictures of single trades go with their trade
+  coinSwitch(); partMarks();
+  if ($("#sheet").open) drawers.has(sheetKey) ? fillSheet() : keepSheet();
 }
 
+// The parts of a long screen as a row of points at the edge. The one in view is lit.
+let watcher = null;
+function partMarks() {
+  const parts = [...document.querySelectorAll("#screen > .scene[data-name]")], box = $("#marks"), now = $("[aria-current]", box)?.dataset.to;
+  watcher?.disconnect();
+  box.hidden = parts.length < 2;
+  box.replaceChildren(...parts.map((p) => { const b = make("button", {type: "button", onclick: () => p.scrollIntoView({behavior: Motion.still ? "instant" : "smooth", block: "start"})}, make("span", {}, p.dataset.name)); b.dataset.to = p.id; if (p.id === now) b.setAttribute("aria-current", "true"); return b; }));
+  watcher = new IntersectionObserver((list) => { for (const e of list) if (e.isIntersecting) for (const b of box.children) b.dataset.to === e.target.id ? b.setAttribute("aria-current", "true") : b.removeAttribute("aria-current"); }, {rootMargin: "-45% 0px -50% 0px"});
+  parts.forEach((p) => watcher.observe(p));
+}
+
+// ------------------------------------------------------------------ the drawer
+function fillSheet() {
+  const body = $("#sheet-body"), [title, make] = drawers.get(sheetKey), open = new Set([...body.querySelectorAll("details[open]")].map((d) => d.dataset.key));
+  if (body.contains(document.activeElement) && document.activeElement.tagName === "INPUT") return;   // never wipe something half typed
+  $("#sheet-title").textContent = title;
+  body.replaceChildren(...make());
+  for (const d of body.querySelectorAll("details")) if (open.has(d.dataset.key)) d.open = true;
+}
+const keepSheet = () => {};   // its subject is gone from the new numbers: what was opened stays readable until it is closed
+function openSheet(key) {
+  const box = $("#sheet");
+  sheetKey = key; $("#sheet-body").replaceChildren(); fillSheet();
+  if (!box.open) box.showModal();
+  box.scrollTop = 0;
+}
+function closing(box) {
+  box.addEventListener("click", (e) => { if (e.target === box) box.close(); });
+  let from = null;
+  box.addEventListener("touchstart", (e) => { from = box.scrollTop <= 0 ? e.touches[0].clientY : null; }, {passive: true});
+  box.addEventListener("touchend", (e) => { if (from !== null && e.changedTouches[0].clientY - from > 90 && box.scrollTop <= 0) box.close(); });
+}
+closing($("#sheet")); closing($("#jump"));
+$("#close-sheet").onclick = () => $("#sheet").close();
+$("#sheet").addEventListener("close", () => { if (sheetKey === "family") { choice = null; render(); } sheetKey = null; });
+
+// ------------------------------------------------------------------ jump to anything
+function places() {
+  const go = (hash, act) => () => { act?.(); location.hash === "#" + hash ? render() : location.hash = hash; }, out = Object.entries(NAMES).map(([k, words]) => [words, "Screen", go(k)]), m = data && data.market;
+  out.push([Motion.still ? "Turn movement on" : "Turn movement off", "Setting", () => $("#motion").click()]);
+  if (!m || m.error) return out;
+  for (const c of Object.keys(COIN)) out.push([COIN[c], "Coin", () => { coin = c; picked = choice = null; render(); }]);
+  for (const p of document.querySelectorAll("#screen > .scene[data-name]")) out.push([p.dataset.name, "On this screen", () => p.scrollIntoView({block: "start"})]);
+  if (shown !== "market") for (const [id, words] of [["scales", "The pull"], ["crowd", "The crowd"], ["options", "Options"], ["day", "Today"], ["levels", "Prices worth knowing"], ["suited", "What suited"]]) out.push([words, "Market", go("market", () => setTimeout(() => $("#s-" + id)?.scrollIntoView({block: "start"}), 80))]);
+  for (const [id, words] of AFTER) out.push([words, "BinduFlux AI", go("thinking", () => { part = id; })]);
+  const v = view();
+  if (!v.error) for (const i of v.trades.ideas) out.push([`${i.name}${i.expiry ? ", " + ist(i.expiry, {day: "numeric", month: "short"}) : ""}`, "Trade", go("trades", () => { picked = keyOf(i); setTimeout(() => document.querySelector(`[data-idea="${CSS.escape(keyOf(i))}"]`)?.scrollIntoView({inline: "center", block: "nearest"}), 80); })]);
+  m.events.forEach((e, k) => out.push([e.name, "Event", go("news", () => { date = k; })]));
+  return out;
+}
+function listPlaces() {
+  const want = $("#jump-to").value.trim().toLowerCase().split(/\s+/), found = places().filter(([words, kind]) => want.every((w) => (words + " " + kind).toLowerCase().includes(w))).slice(0, 12);
+  $("#jump-list").replaceChildren(...(found.length ? found.map(([words, kind, act]) => make("li", {}, make("button", {type: "button", onclick: () => { $("#jump").close(); act(); }}, words, make("small", {}, kind)))) : [make("li", {className: "soft"}, "Nothing by that name.")]));
+}
+function openJump() { if (!data || $("#jump").open) return; $("#jump-to").value = ""; listPlaces(); $("#jump").showModal(); }
+$("#open-jump").onclick = openJump;
+$("#jump-to").oninput = listPlaces;
+$("#jump").addEventListener("keydown", (e) => {
+  const list = [...document.querySelectorAll("#jump-list button")], at = list.indexOf(document.activeElement);
+  if (e.key === "Enter" && at < 0) { e.preventDefault(); list[0]?.click(); }
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); (list[at + (e.key === "ArrowDown" ? 1 : -1)] || $("#jump-to")).focus(); }
+});
+addEventListener("keydown", (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); return openJump(); }
+  if (!data || e.metaKey || e.ctrlKey || e.altKey || e.target.closest("input, dialog[open]") || $("#app").hidden) return;
+  if (e.key === "/") { e.preventDefault(); return openJump(); }
+  const screen = ["market", "checklist", "thinking", "trades", "news", "overview"][Number(e.key) - 1];
+  if (screen) location.hash = screen;
+  if (e.key === "c") { coin = coin === "BTC" ? "ETH" : "BTC"; picked = choice = null; render(); }
+  if (shown === "thinking" && !e.target.closest(".deck") && (e.key === "ArrowRight" || e.key === "ArrowLeft") && $(".thought")) goThought(thought + (e.key === "ArrowRight" ? 1 : -1));
+});
+function motionButton() { const b = $("#motion"); $("span", b).textContent = Motion.still ? "Movement off" : "Movement on"; b.setAttribute("aria-label", Motion.still ? "Turn movement on" : "Turn movement off"); }
+$("#motion").onclick = () => { Motion.flip(); motionButton(); };
+Motion.mark(); motionButton();
+
 function note(form, words, ok = false) { const p = $(".problem", form); p.textContent = words; p.classList.toggle("ok", ok); }
-function gate(which) { $("#app").hidden = true; $("#gate").hidden = false; $("#login").hidden = which !== "login"; $("#first").hidden = which !== "first"; $(`#${which} input:not([hidden])`).focus(); }
+function gate(which) { for (const d of document.querySelectorAll("dialog[open]")) d.close(); if (!$("#emblem").firstChild) $("#emblem").append(stage("emblem", emblem, null, "BinduFlux", "emblem")); $("#app").hidden = true; $("#gate").hidden = false; $("#login").hidden = which !== "login"; $("#first").hidden = which !== "first"; $(`#${which} input:not([hidden])`).focus(); }
 
 async function refresh(first = false) {
   if (!sessionStorage.getItem(TOKEN)) return gate("login");
@@ -218,7 +335,8 @@ function savePassword(event, done) {
 
 $("#login").onsubmit = (e) => { e.preventDefault(); busy(e.target, async () => { const r = await call("/api/login", Object.fromEntries(new FormData(e.target))); if (!r.ok) return note(e.target, r.error); e.target.reset(); await refresh(true); }); };
 $("#first").onsubmit = (e) => savePassword(e, () => { e.target.reset(); return refresh(true); });
-addEventListener("hashchange", () => { render(); scrollTo(0, 0); $("#screen").focus({preventScroll: true}); });
+addEventListener("hashchange", () => { const from = heartOf($("#screen")); stopThoughts(); for (const d of document.querySelectorAll("dialog[open]")) d.close(); render(); scrollTo({top: 0, behavior: "instant"}); $("#screen").focus({preventScroll: true}); fly(from); });
+matchMedia("(max-width: 859px)").addEventListener("change", render);
 setInterval(() => { if (data && !document.hidden) refresh(); }, 30000);
 document.addEventListener("visibilitychange", () => { if (data && !document.hidden) refresh(); });
 refresh(true);

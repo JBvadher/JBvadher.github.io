@@ -4,15 +4,26 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https://7luxz4dxm4.execute-api.ap-south-1.amazonaws.com; base-uri 'none'; form-action 'none'">
+<meta name="theme-color" content="#0E1424">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self' https://7luxz4dxm4.execute-api.ap-south-1.amazonaws.com; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <title>BinduFlux</title>
 <link rel="icon" href="logo.svg">
-<link rel="stylesheet" href="app.css?v=5b1ab8a8ac">
+<link rel="stylesheet" href="app.css?v=a5523b8779">
 </head>
 <body>
+<svg hidden aria-hidden="true">
+  <symbol id="i-market" viewBox="0 0 24 24"><path d="M2 15c3 0 3-7 6.5-7s3.5 5 6 5 3-6 7.5-7"/><circle cx="21" cy="6" r="1.6"/></symbol>
+  <symbol id="i-thinking" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2.6"/><circle cx="5" cy="6" r="1.6"/><circle cx="19" cy="6" r="1.6"/><circle cx="4.5" cy="17" r="1.6"/><circle cx="19.5" cy="17" r="1.6"/><path d="M6.2 7.1 10 10.300M17.8 7.1 14 10.300M6 16.200l4-2.700M18 16.200l-4-2.7"/></symbol>
+  <symbol id="i-checklist" viewBox="0 0 24 24"><path d="M12 4v16M8 20h8M4 7l16-1M4 7l-2.5 6h5zM20 6l-2.5 6h5z"/></symbol>
+  <symbol id="i-trades" viewBox="0 0 24 24"><circle cx="9" cy="14" r="5"/><path d="M12.8 10.2 21 3M15 13l5-4.500M10.5 8.5 15 4.5"/></symbol>
+  <symbol id="i-news" viewBox="0 0 24 24"><path d="M4 20a16 16 0 0 1 16-16M4 20a9 9 0 0 1 9-9"/><circle cx="4.5" cy="19.5" r="1.6"/><circle cx="16" cy="14" r="2"/></symbol>
+  <symbol id="i-overview" viewBox="0 0 24 24"><path d="M5 20c0-6 14-4 14-10S9 7 9 3"/><circle cx="5" cy="20" r="1.6"/><circle cx="17.5" cy="13" r="1.6"/><circle cx="9" cy="3.5" r="1.6"/></symbol>
+  <symbol id="i-jump" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5.5 5.5"/></symbol>
+  <symbol id="i-motion" viewBox="0 0 24 24"><path d="M3 8c3-4 6 4 9 0s6 4 9 0M3 16c3-4 6 4 9 0s6 4 9 0"/></symbol>
+</svg>
 <main id="gate" hidden>
-  <img src="logo.svg" alt="" width="72" height="72">
+  <div id="emblem"></div>
   <h1>BinduFlux</h1>
   <form id="login">
     <label>ID <input name="id" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
@@ -32,21 +43,29 @@
 </main>
 <div id="app" hidden>
   <header>
-    <a class="brand" href="#market"><img src="logo.svg" alt="" width="34" height="34"> BinduFlux</a>
-    <nav aria-label="Screens">
-      <a href="#market">Market</a><a href="#checklist">Checklist</a><a href="#trades">Trades</a><a href="#news">News</a><a href="#overview">Project</a>
-    </nav>
+    <a class="brand" href="#market" aria-label="BinduFlux, Market"><img src="logo.svg" alt="" width="34" height="34"></a>
+    <div id="coins" role="group" aria-label="Coin"></div>
+    <button type="button" id="open-jump" aria-label="Jump to anything"><svg class="icon"><use href="#i-jump"/></svg><span>Jump to anything</span><kbd>/</kbd></button>
+    <button type="button" id="motion"><svg class="icon"><use href="#i-motion"/></svg><span></span></button>
   </header>
+  <nav id="dock" aria-label="Screens">
+    <a href="#market"><svg class="icon"><use href="#i-market"/></svg>Market</a><a href="#checklist"><svg class="icon"><use href="#i-checklist"/></svg>Checklist</a><a href="#thinking" class="ai"><svg class="icon"><use href="#i-thinking"/></svg>AI</a><a href="#trades"><svg class="icon"><use href="#i-trades"/></svg>Trades</a><a href="#news"><svg class="icon"><use href="#i-news"/></svg>News</a><a href="#overview" class="project"><svg class="icon"><use href="#i-overview"/></svg>Project</a>
+  </nav>
   <p id="stale" role="status" hidden></p>
   <nav id="inner" aria-label="Project screens" hidden>
-    <a href="#overview">Overview</a><a href="#live">Live data</a><a href="#history">History</a><a href="#roadmap">Roadmap</a><a href="#account">Account</a>
+    <a href="#overview">Overview</a><a href="#live">Live data</a><a href="#history">History</a><a href="#roadmap">Roadmap</a><a href="#activity">Activity</a><a href="#sources">Data sources</a><a href="#account">Account</a>
   </nav>
+  <nav id="marks" aria-label="Parts of this screen"></nav>
   <main id="screen" tabindex="-1"></main>
-  <footer><a href="#sources">Data sources</a><a href="#activity">Activity</a></footer>
 </div>
+<i id="bindu" aria-hidden="true" hidden></i>
+<dialog id="sheet" aria-labelledby="sheet-title"><div class="grip" aria-hidden="true"></div><div class="sheet-top"><h2 id="sheet-title"></h2><button type="button" class="plain" id="close-sheet">Close</button></div><div id="sheet-body"></div></dialog>
+<dialog id="jump" aria-label="Jump to anything"><input type="search" id="jump-to" placeholder="Where to? Try &ldquo;scales&rdquo; or &ldquo;Ether&rdquo;" aria-label="Where to?" autocomplete="off" autocapitalize="none" spellcheck="false"><ul id="jump-list"></ul></dialog>
 <noscript>BinduFlux needs JavaScript to show its screens.</noscript>
-<script src="config.js?v=5b1ab8a8ac"></script>
-<script src="market.js?v=5b1ab8a8ac"></script>
-<script src="app.js?v=5b1ab8a8ac"></script>
+<script src="config.js?v=a5523b8779"></script>
+<script src="scene.js?v=a5523b8779"></script>
+<script src="art.js?v=a5523b8779"></script>
+<script src="market.js?v=a5523b8779"></script>
+<script src="app.js?v=a5523b8779"></script>
 </body>
 </html>

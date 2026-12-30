@@ -1,6 +1,6 @@
 "use strict";
 // The market screens. Every number comes from the engine (src/binduflux/market); nothing is worked out or judged here.
-let coin = "BTC", horizon = "medium", risk = 100, topic = "All", every = false;
+let coin = "BTC", horizon = "medium", risk = 100, topic = "All", every = false, picked = null, choice = null, thought = -1, part = "angles", date = null, playing = 0;
 const COIN = {BTC: "Bitcoin", ETH: "Ether"};
 const usd = (n) => "$" + Number(n).toLocaleString("en-US", {maximumFractionDigits: Math.abs(n) >= 5000 ? 0 : Math.abs(n) >= 100 ? 1 : 2});
 const cents = (n) => "$" + Number(n).toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2});
@@ -29,83 +29,83 @@ const CREDITS = [
 const view = () => data.market.coins[coin];
 
 // ------------------------------------------------------------------ pieces
-function coinBar() {
-  return make("div", {className: "coins", role: "group", ariaLabel: "Coin"}, ...Object.keys(COIN).map((c) => {
-    const v = data.market.coins[c];
-    const b = make("button", {type: "button", onclick: () => { coin = c; render(); }}, make("span", {}, COIN[c]), make("b", {className: "num"}, v.error ? "no data" : usd(v.now ? v.now.price : v.price)),
-      make("span", {className: "num soft"}, v.now ? change(v.now.change) + " in a day" : ""));
-    b.setAttribute("aria-pressed", c === coin);
-    return b;
-  }));
+const tight = () => innerWidth < 860;
+const link = (href, words, act) => make("a", {href, onclick: act || null}, words);
+// Longer explanations live in a drawer: from the side on a laptop, from below on a phone. It is built only when someone opens it.
+const drawers = new Map();
+function more(words, key, title, body) {
+  drawers.set(key, [title, body]);
+  const b = make("button", {type: "button", className: "more-in", onclick: () => openSheet(key)}, words);
+  b.dataset.more = key;
+  return b;
 }
-
-// One bead per tested check, on a wire. It sits on the side it ticks; a bead that ticks neither side waits below.
-function beads(frame, big = false) {
-  const bead = (kind) => make("i", {className: "bead " + kind});
-  const many = (n, kind) => Array.from({length: n}, () => bead(kind));
-  const wire = make("div", {className: "wire" + (big ? " big" : ""), role: "img", ariaLabel: `${frame.long} checks tick Long, ${frame.short} tick Short, ${frame.neither} neither, ${frame.missing} without data`},
-    make("span", {className: "end num"}, make("b", {}, frame.long), " Long"), make("span", {className: "half left"}, ...many(frame.long, "long")), make("span", {className: "post"}),
-    make("span", {className: "half"}, ...many(frame.short, "short")), make("span", {className: "end right num"}, make("b", {}, frame.short), " Short"));
-  const idle = frame.neither + frame.missing;
-  return make("div", {}, wire, idle ? make("p", {className: "idle soft"}, ...many(frame.neither, "none"), ...many(frame.missing, "gone"), ` ${frame.neither ? frame.neither + " tick neither side" : ""}${frame.neither && frame.missing ? ", " : ""}${frame.missing ? frame.missing + " without data" : ""}`) : null);
-}
-
-function frameCard(f) {
-  const r = view().ranges.find((x) => x.days === f.days);
-  const go = make("a", {className: "frame", href: "#checklist", onclick: () => { horizon = f.id; }}, make("h3", {}, f.name), make("p", {className: "lean"}, f.lean), beads(f), tag(...TRUST[f.trust]),
-    r ? make("p", {className: "soft num"}, r.proven ? `8 times in 10, price ends between ${usd(r.low)} and ${usd(r.high)}.` : `Rough guide only: ${usd(r.low)} to ${usd(r.high)}. This range failed its test.`) : null, make("span", {className: "go"}, "See the checks"));
-  return go;
-}
+const buttons = (...kids) => make("div", {className: "act"}, ...kids);
+// One idea with its picture. On a phone each fills the screen; on a laptop they are wide bands.
+function scene(id, name, kind, ...kids) { const box = make("section", {className: "scene " + kind, id: "s-" + id}, ...kids); box.dataset.name = name; return box; }
+const talk = (...kids) => make("div", {className: "talk"}, ...kids);
+const chooser = (label, items, chosen, act) => make("div", {className: "choose", role: "group", ariaLabel: label}, ...items.map(([id, words]) => { const b = make("button", {type: "button", onclick: () => { act(id); render(); }}, words); b.setAttribute("aria-pressed", id === chosen); return b; }));
+const horizons = () => chooser("Time frame", view().frames.map((f) => [f.id, f.name.replace("Next ", "")]), horizon, (id) => { horizon = id; picked = null; });
+const frameNow = () => view().frames.find((f) => f.id === horizon);
 
 const ARROW = {Up: "\u25B2", Down: "\u25BC", Sideways: "\u25C6"};
-const trendStrip = (list) => make("ul", {className: "trend"}, ...list.map((t) => make("li", {}, make("span", {className: "soft"}, t.chart), make("b", {className: t.now ? t.now.toLowerCase() : ""}, make("i", {ariaHidden: "true"}, t.now ? ARROW[t.now] : ""), " ", t.now || "No data"))));
+function trendLanes(list) {
+  const said = list.map((t) => `${t.chart}: ${t.now || "no data"}`).join(", ");
+  return make("section", {className: "lanes"}, make("h2", {}, "Trend on each chart"), stage("currents", currents, list, `${said}.`, "currents"),
+    make("ul", {className: "trend"}, ...list.map((t) => make("li", {className: t.now ? t.now.toLowerCase() : ""}, make("i", {ariaHidden: "true"}, t.now ? ARROW[t.now] : ""), make("b", {}, t.now || "No data"), make("span", {}, t.chart)))));
+}
 
-// Price for the last 60 days, the usual reach of the next week, and below it what the 7-day view said each day.
-function priceChart(v) {
-  const past = v.frames[1].past.filter((p) => p[2] !== null), week = v.ranges.find((r) => r.days === 7), DAY = 86400;
-  if (past.length < 2 || !week) return make("p", {className: "problem"}, "The chart needs prices and expected swings, and one of them is missing.");
-  const tight = innerWidth < 720, W = tight ? 420 : 1000, H = tight ? 330 : 360, L = 8, R = tight ? 62 : 74, T = 12, B = 24, S = 46;
-  const now = past.at(-1)[2], t0 = past[0][0], t1 = past.at(-1)[0], t2 = t1 + 7 * DAY;
-  const all = [...past.map((p) => p[2]), week.low, week.high], top = Math.max(...all), low = Math.min(...all), pad = (top - low) * 0.06;
-  const x = (t) => L + (W - L - R) * (t - t0) / (t2 - t0), floor = H - B - S - 12, y = (p) => T + (floor - T) * (top + pad - p) / (top - low + 2 * pad);
-  const picture = svg("svg", {viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `${COIN[coin]} price over 60 days, now ${usd(now)}. Next week it usually ends between ${usd(week.low)} and ${usd(week.high)}.`});
-  const raw = (top - low) / 4, unit = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 5, 10].find((m) => m * unit >= raw) * unit;
-  for (let p = Math.ceil((low - pad) / step) * step; p <= top + pad; p += step) {
-    picture.append(svg("line", {x1: L, x2: W - R, y1: y(p), y2: y(p), class: "grid"}));
-    if ([now, week.low, week.high].every((q) => Math.abs(y(q) - y(p)) > 15)) picture.append(svg("text", {x: W - R + 6, y: y(p) + 4}, usd(p)));
-  }
-  // the reach grows with the square root of time, so the cone is curved
-  const cone = (a, b) => { const at = (edge, k) => `${x(t1 + k * DAY / 2).toFixed(1)} ${y(now * (edge / now) ** Math.sqrt(k / 14)).toFixed(1)}`, steps = [...Array(15).keys()];
-    return "M" + steps.map((k) => at(a, k)).join("L") + "L" + steps.reverse().map((k) => at(b, k)).join("L") + "Z"; };
-  picture.append(svg("path", {d: cone(week.high, week.low), class: "reach"}), svg("path", {d: cone(week.upper, week.lower), class: "reach"}));
-  picture.append(svg("path", {d: "M" + past.map((p) => `${x(p[0]).toFixed(1)} ${y(p[2]).toFixed(1)}`).join("L"), class: "price"}));
-  for (const [p, bold] of [[week.high, 0], [now, 1], [week.low, 0]]) picture.append(svg("text", {x: W - R + 6, y: y(p) + 4, class: bold ? "strong" : ""}, usd(p)));
-  const mid = H - B - S / 2, wide = Math.max(2, (W - L - R) / 67 - 2);
-  picture.append(svg("line", {x1: L, x2: W - R, y1: mid, y2: mid, class: "grid"}), svg("text", {x: W - R + 6, y: mid - 8}, "Long"), svg("text", {x: W - R + 6, y: mid + 16}, "Short"));
-  for (const [t, s] of past) if (s) picture.append(svg("rect", {x: x(t) - wide / 2, y: s > 0 ? mid - s * S / 2 : mid, width: wide, height: Math.max(1, Math.abs(s) * S / 2), rx: 1.5, class: s > 0 ? "is-long" : "is-short"}));
-  for (let i = 7; i < past.length - (tight ? 12 : 3); i += tight ? 21 : 14) picture.append(svg("text", {x: x(past[i][0]), y: H - 6, "text-anchor": "middle"}, ist(past[i][0] - DAY / 2, {day: "numeric", month: "short"})));
-  picture.append(svg("text", {x: x(t2), y: H - 6, "text-anchor": "end"}, "next week"));
-  const line = svg("line", {y1: T, y2: H - B, class: "cross"}), dot = svg("circle", {r: 4.5, class: "dot"}), out = make("output", {className: "num soft"});
-  picture.append(line, dot);
-  const show = ([t, s, p], cross) => {
-    out.textContent = `${ist(t - DAY / 2, {day: "numeric", month: "short"})}: ${usd(p)}. The 7-day view ${s === null ? "had no data" : s >= 0.2 ? "leaned long" : s <= -0.2 ? "leaned short" : "was mixed"}.`;
-    dot.setAttribute("cx", x(t)); dot.setAttribute("cy", y(p)); line.setAttribute("x1", x(t)); line.setAttribute("x2", x(t)); line.setAttribute("visibility", cross ? "visible" : "hidden");
-  };
-  picture.addEventListener("pointermove", (e) => { const box = picture.getBoundingClientRect(), t = t0 + ((e.clientX - box.left) / box.width * W - L) / (W - L - R) * (t2 - t0);
-    show(past.reduce((a, b) => Math.abs(b[0] - t) < Math.abs(a[0] - t) ? b : a), true); });
-  picture.addEventListener("pointerleave", () => show(past.at(-1), false));
-  show(past.at(-1), false);
-  return make("div", {className: "chart"}, make("div", {className: "pick"}, out), picture);
+// One day of elephant trades: large orders on Bybit, heard live by BinduFlux AI's listener, beside the price of each minute.
+const dollars = (x) => x >= 1e6 ? `$${(x / 1e6).toFixed(1)} million` : `$${Math.round(x / 1000)},000`;
+const short = (x) => x >= 1e6 ? `$${(x / 1e6).toFixed(1)}m` : `$${Math.round(x / 1000)}k`, big = (x) => tight() ? short(x) : dollars(x);
+const moved = (x) => x === 0 ? "0.00%" : `${x > 0 ? "\u25B2 +" : "\u25BC \u2212"}${Math.abs(x).toFixed(2)}%`;
+function elephantScene(v) {
+  const b = data.market.brain, e = b && b.elephants && b.elephants[coin], whole = e && e.to - e.from > 85500, heard = b && b.listening, hour = (t, exact = true) => ist(t, {hour: "numeric", minute: exact ? "2-digit" : undefined});
+  const title = make("h1", {}, !e || whole ? `${COIN[coin]}'s elephant trades, last 24 hours` : `${COIN[coin]}'s elephant trades since ${hour(e.from)} IST`);
+  if (!e || !e.price) return [title, make("p", {className: "problem"}, "No elephant trades can be shown: nobody has listened to the large orders yet.")];
+  const out = make("output", {className: "impact num"}), cell = (name, ...kids) => make("div", {}, make("small", {}, name), ...kids);
+  const later = (q, k, minutes) => cell(minutes === 60 ? "1 hour later" : `${minutes} min later`, make("b", {}, q.after[k] !== null ? moved(q.after[k]) : q.t + minutes * 60 > e.to - 120 ? "not yet" : "no data"));
+  const amount = (worth, way) => make("b", {className: way > 0 ? "up" : "down"}, `${big(worth)} ${way > 0 ? "bought" : "sold"}`), sides = (q) => [q.bought ? amount(q.bought, 1) : null, q.sold ? amount(q.sold, -1) : null].filter(Boolean);
+  // every single trade of the minute, when the listener has kept them all; before that only the sums are known
+  const each = (q) => q.count < 2 ? [] : q.each.length === q.count ? [make("ol", {className: "each"}, ...q.each.map(([t, way, worth, price]) => make("li", {}, make("span", {}, ist(t, {hour: "numeric", minute: "2-digit", second: "2-digit"})), amount(worth, way), make("span", {}, `at ${usd(price)}`))))]
+    : q.count === 2 && q.bought && q.sold ? [make("p", {className: "soft"}, "One trade bought and one sold. Their seconds were not kept yet at that time.")]
+    : [make("p", {className: "soft"}, `${q.count} trades, known only as sums: each single one was not kept yet at that time.`)];
+  const beside = (q, all) => all.length < 2 ? [] : [make("div", {className: "touching"}, make("small", {}, `${all.length} dots touch here`), ...all.map((o) => { const b = make("button", {type: "button", onclick: () => stages.get("elephants").art.choose(o.t)}, make("span", {}, hour(o.t)), ...[[o.bought, 1], [o.sold, -1]].filter(([x]) => x).map(([x, way]) => make("b", {className: way > 0 ? "up" : "down"}, short(x)))); b.setAttribute("aria-pressed", o === q); return b; }))];
+  const tell = (q, all = []) => { out.replaceChildren(...(q ? [cell(`${clock(q.t)}${q.count > 1 ? `, ${q.count} trades` : ""}`, ...sides(q)), cell("Price then", make("b", {}, q.price === null ? "not in yet" : usd(q.price))), ...[5, 15, 60].map((n, k) => later(q, k, n)), ...each(q), ...beside(q, all)] : [make("p", {}, "No elephant trade in this time.")])); const mine = $("[aria-pressed=true]", out); if (mine) mine.parentNode.scrollLeft = mine.offsetLeft - mine.parentNode.offsetLeft - 90; };
+  const zoom = (words, name, k) => make("button", {type: "button", className: "more-in", ariaLabel: name, onclick: () => stages.get("elephants").art.closer(k)}, words);
+  const box = make("div", {className: "herd-box"}, stage("elephants", elephants, {...e, key: coin, show: usd, time: hour, money: short, tell},
+    `${COIN[coin]}, ${clock(e.from)} to ${clock(e.to)}: ${e.count} elephant trades, ${dollars(e.bought)} bought and ${dollars(e.sold)} sold.`, "elephants"), out);
+  const q = e.record.find((r) => r.minutes === 15), usual = (n) => n === null ? "" : ` Any time: ${n} in 100.`, name = (r) => r.minutes === 60 ? "One hour later" : `${r.minutes} minutes later`;
+  const record = () => [make("p", {}, "How often price went the way of the trade, beside how often it went that way after any minute of the same day. If the two are alike, the trades told nothing. A minute with buying and selling goes to the larger side."),
+    rows(e.record.flatMap((r) => [row(`${name(r)}: higher after a buy`, r.up === null ? "Too little of the day is known to compare." : `After any minute: ${r.up} in 100. Usual move: ${r.usual.toFixed(2)}%.`, make("span", {className: "num"}, `${r.rose[0]} of ${r.rose[1]}`)), row(`${name(r)}: lower after a sell`, r.down === null ? "Too little of the day is known to compare." : `After any minute: ${r.down} in 100.`, make("span", {className: "num"}, `${r.fell[0]} of ${r.fell[1]}`))])),
+    make("p", {className: "soft"}, "A few trades in one day prove nothing. In an earlier project 145,230 large trades did not predict price after costs.")];
+  return [title, heard !== "yes" ? make("p", {className: "problem"}, `The listening has stopped: ${heard}. What you see ends there.`) : null, box,
+    make("div", {className: "act"}, zoom("+", "Zoom in", 2), zoom("\u2212", "Zoom out", 0.5), make("button", {type: "button", className: "more-in", onclick: () => stages.get("elephants").art.again()}, "Play the day again"), more("Did they move price?", "record", "Did they move price?", record), more("How to read this", "guide", "How to read this", guide), more("In short", "brief", "In short", () => [rows(v.brief.map((x) => row(x.topic, x.text)))])),
+    make("ul", {className: "herd num"}, make("li", {className: "up"}, make("b", {}, big(e.bought)), "bought"), make("li", {className: "down"}, make("b", {}, big(e.sold)), "sold"),
+      make("li", {}, make("b", {}, `${q.rose[0]} of ${q.rose[1]}`), `buys: price higher 15 min later.${usual(q.up)}`), make("li", {}, make("b", {}, `${q.fell[0]} of ${q.fell[1]}`), `sells: price lower 15 min later.${usual(q.down)}`))].filter(Boolean);
+}
+
+// Every check of a time frame that has not failed the test, the strongest kind first. "counts" moves the score, "proven" passed the same test later (R-060), "early" pointed the right way but too weakly.
+const KIND = {counts: "Counts in the score", proven: "Proven, but not in the score yet", early: "Early signs, too weak to count"}, KINDS = Object.keys(KIND);
+function points(f) {
+  const grade = (id) => data.market.guide[id].grade;
+  const all = [...f.counted.map((id) => ["counts", id, f.checks[id]]), ...Object.entries(f.more || {}).filter(([id]) => ["strong", "fair"].includes(grade(id))).map(([id, c]) => ["proven", id, c]), ...Object.entries({...f.checks, ...f.more}).filter(([id]) => !f.counted.includes(id) && grade(id) === "watch").map(([id, c]) => ["early", id, c])];
+  return all.map(([tier, id, c]) => ({tier, id, c, state: c.state, gone: c.state === null, g: data.market.guide[id]}));
+}
+const says = (p) => p.state === 1 ? p.g.long : p.state === -1 ? p.g.short : `${p.g.long}, or the opposite: neither`;
+function galaxyPicture(f, key) {
+  const all = points(f), of = (want) => all.filter((p) => p.state === want), long = of(1), low = of(-1), rest = all.filter((p) => !p.state), told = make("output", {className: "told"});
+  const tell = (id) => { const p = all.find((o) => o.id === id); told.replaceChildren(...(p ? [make("b", {}, says(p)), make("span", {}, `${p.gone ? "No data right now" : p.c.now[0].toUpperCase() + p.c.now.slice(1)}. ${KIND[p.tier]}.`)] : [make("span", {}, `${rest.length} of ${all.length} say neither. Tap a star to read it.`)])); };
+  return make("div", {className: "galaxy-box"}, stage(key, galaxies, {key: `${coin} ${f.id}`, long, short: low, idle: rest, score: f.score, lean: f.lean, tell}, `${long.length} of ${all.length} checks say Long, ${low.length} say Short, ${rest.length} say neither. Of those that count, ${f.long} say Long and ${f.short} Short.`, "galaxies"),
+    make("div", {className: "tally num"}, ...[[long, "Long", f.long], [low, "Short", f.short]].map(([list, name, n]) => make("p", {}, make("b", {}, list.length), `say ${name}`, make("small", {}, `${n} of them ${n === 1 ? "counts" : "count"}`)))), told);
 }
 
 const HOW = {"Follow the trend, both ways": "Long above the 50-day average, short below it", "Hold only in uptrends": "Long above the 50-day average, otherwise out", "Buy dips": "Buy a sharp fall, hold a week", "Fade the range": "Buy the low edge, sell the high edge",
   "Hold the coin": "Buy and wait", "Collect funding": "Own the coin, short the future, collect the payments", "Sell volatility": "Sell options, betting on smaller moves than expected", "Buy volatility": "Buy options, betting on bigger moves than expected"};
 function playbook(m) {
-  const list = [...m.playbook].sort((a, b) => Math.abs(b.t) - Math.abs(a.t));
+  const list = [...m.playbook].sort((a, b) => b.suited - a.suited || Math.abs(b.t) - Math.abs(a.t)), most = Math.max(...list.map((p) => Math.abs(p.t)), 1);
   const amount = (p) => p.name.endsWith("volatility") ? `${p.average >= 0 ? "+" : "\u2212"}${Math.abs(p.average).toFixed(1)} points` : `${change(p.average)} a month`;
-  const part = (suited, title) => { const some = list.filter((p) => p.suited === suited);
-    return make("section", {}, make("h3", {}, title), some.length ? rows(some.map((p) => row(p.name, HOW[p.name], make("span", {className: "stack num"}, amount(p), suited ? tag(Math.abs(p.t) >= 2 ? "good" : "", Math.abs(p.t) >= 2 ? "Clearly" : "Weakly") : "")))) : make("p", {className: "soft"}, "None.")); };
-  return two(part(true, "Held up"), part(false, "Did not hold up"));
+  return make("ul", {className: "race"}, ...list.map((p) => { const bar = make("i", {ariaHidden: "true"}); bar.style.width = `${Math.max(2, Math.abs(p.t) / most * 50)}%`;
+    return make("li", {className: p.suited ? "held" : "fell"}, make("div", {}, make("b", {}, p.name), make("small", {}, HOW[p.name])), make("span", {className: "track"}, bar), make("span", {className: "num"}, amount(p), make("small", {}, p.suited ? (Math.abs(p.t) >= 2 ? "Held up, clearly" : "Held up, weakly") : "Did not hold up"))); }));
 }
 
 function ladder(v) {
@@ -136,33 +136,30 @@ function todayBlock() {
     next ? row(next.name, `${when(next.at)}${next.size ? `. Moves that day are usually ${bigger(next.size)}` : ""}`, make("span", {className: "num"}, `in ${span(next.at - data.market.at)}`)) : null].filter(Boolean));
 }
 
-function guideRow() {
-  const item = opener("How to read this", null, "", [make("ol", {},
-    make("li", {}, "Read the headline. It says which side the 7-day view leans to, or that there is no clear side."),
-    make("li", {}, "Look at the beads. Each one is a check that passed our test on nine years of history. Beads left of the line tick Long, beads right of it tick Short."),
-    make("li", {}, "Look at the trust label. Fair means a small edge on years the rules had not seen. Not proven means it has not beaten a coin toss, so use it as background."),
+function guide() {
+  return [make("ol", {},
+    make("li", {}, "The golden point is always now: price now, the decision now, or a trade now. Teal is Long and orange is Short, everywhere."),
+    make("li", {}, "The white line is the price of every minute. Each dot lies on it at the minute of an elephant trade, a very large order on the exchange Bybit. The bigger the dot, the more money. Green with an arrow up bought, red with an arrow down sold. A number means that several fell into the same minute: the green part was bought, the red part sold. The bars below show the same trades as amounts."),
+    make("li", {}, "Tap a dot. The golden part of the line is the hour after it, and the numbers say how far price had moved 5, 15 and 60 minutes later. If dots touch, all of them are listed below the chart. Zoom with + and \u2212, and drag the chart sideways."),
+    make("li", {}, "A move after a trade is not proof that the trade caused it. Compare it with the usual move, and with how often price went the same way: 5 of 10 is a coin toss. In an earlier project 145,230 large trades did not predict price after costs. Bybit is one exchange, not the whole market. The price is Binance's future."),
+    make("li", {}, "Look at the two galaxies. Each star is one check: teal says Long, orange says Short. Large stars with a white ring count: they hold the golden point on a thread and pull it to their side. Bright stars passed the same test today but don\u2019t pull yet. Small ones are early signs. Hollow stars between them say neither. Tap a star to read it."),
+    make("li", {}, "Look at the trust label. Fair means a small edge on years the rules had not seen. Not proven means it has not beaten a coin toss, so use it as background. Only the 7-day view has shown an edge on years it had not seen."),
     make("li", {}, "Open Checklist to see both sides line by line, and the price at which each check changes its mind."),
-    make("li", {}, "Open Trades for ideas priced on Delta India. If none passes every rule, the answer is to stand aside."))]);
-  const list = folds([item]);
-  list.classList.add("guide");
-  return list;
+    make("li", {}, "Open Trades for ideas priced on Delta India. If none passes every rule, the answer is to stand aside."),
+    make("li", {}, "The pictures move when new numbers arrive, about once a minute. BinduFlux AI thinks everything through every 15 minutes. What moves in between is there to be looked at: it is not news."))];
 }
 
 // ------------------------------------------------------------------ trade ideas
+const keyOf = (i) => `${i.coin} ${i.name} ${i.expiry}`;
 function payoff(i) {
-  const W = innerWidth < 720 ? 330 : 420, H = 150, L = 10, R = 10, T = 22, B = 24, c = i.curve, xs = c.map((p) => p[0]), ys = c.map((p) => p[1]);
-  const a = Math.min(...xs), b = Math.max(...xs), hi = Math.max(...ys, 0), lo = Math.min(...ys, 0), spot = Number(i.spot);
-  const x = (p) => L + (W - L - R) * (p - a) / (b - a), y = (v) => T + (H - T - B) * (hi - v) / (hi - lo);
-  const picture = svg("svg", {viewBox: `0 0 ${W} ${H}`, role: "img", class: "payoff", "aria-label": `Result by final price. Breaks even at ${i.even.map(usd).join(" and ")}.`});
-  const hair = (hi - lo) / 500;
-  for (const [test, kind] of [[(v) => v >= -hair, "is-long"], [(v) => v <= hair, "is-short"]]) {
-    for (let k = 1; k < c.length; k++) if (test(c[k - 1][1]) && test(c[k][1])) picture.append(svg("path", {d: `M${x(c[k - 1][0])} ${y(0)}L${x(c[k - 1][0])} ${y(c[k - 1][1])}L${x(c[k][0])} ${y(c[k][1])}L${x(c[k][0])} ${y(0)}Z`, class: "wash " + kind}));
-  }
-  picture.append(svg("line", {x1: L, x2: W - R, y1: y(0), y2: y(0), class: "grid"}), svg("path", {d: "M" + c.map((p) => `${x(p[0]).toFixed(1)} ${y(p[1]).toFixed(1)}`).join("L"), class: "price"}));
-  const side = (px) => px < 60 ? "start" : px > W - 60 ? "end" : "middle";
-  picture.append(svg("line", {x1: x(spot), x2: x(spot), y1: T - 6, y2: H - B, class: "cross"}), svg("text", {x: x(spot), y: 12, "text-anchor": side(x(spot))}, `now ${usd(spot)}`));
-  for (const e of i.even) picture.append(svg("circle", {cx: x(Number(e)), cy: y(0), r: 4, class: "dot"}), svg("text", {x: x(Number(e)), y: H - 8, "text-anchor": side(x(Number(e)))}, usd(e)));
-  return picture;
+  const week = view().ranges.find((r) => r.days === 7), spot = Number(i.spot);
+  return stage("terrain " + keyOf(i), terrain, {key: keyOf(i), curve: i.curve, spot, now: `now ${usd(spot)}`, low: week ? week.low : spot, high: week ? week.high : spot, even: i.even.map((e) => ({at: Number(e), words: usd(e)}))}, `Result by final price. Breaks even at ${i.even.map(usd).join(" and ")}.`, "terrain");
+}
+// A hundred marbles for the engine's chances. Between its lowest and its highest view the marbles are hollow.
+function hundred(i) {
+  const n = (x) => Math.round(x * 100), race = i.race, [a, b] = race ? race.target : i.chance, lost = race ? n(race.stop[0]) : 100 - n(b), rest = 100 - n(a) - lost;
+  const bins = race ? [{name: "Target", n: n(a), kind: "good"}, {name: "Neither, or unsure", n: rest, kind: "maybe"}, {name: "Stop", n: lost, kind: "bad"}] : [{name: "Profit", n: n(a), kind: "good"}, ...(rest ? [{name: "Unsure", n: rest, kind: "maybe"}] : []), {name: "Loss", n: lost, kind: "bad"}];
+  return stage("marbles " + keyOf(i), marbles, {key: keyOf(i) + bins.map((q) => q.n), bins}, `Of 100 such trades: ${bins.map((q) => `${q.n} ${q.name.toLowerCase()}`).join(", ")}.`, "marbles");
 }
 
 const ticked = (c) => make("li", {className: c.ok === true ? "yes" : c.ok === false ? "no" : "unknown"}, make("i", {className: "mark", ariaHidden: "true"}, c.ok === true ? "\u2713" : c.ok === false ? "\u2715" : "?"),
@@ -180,7 +177,7 @@ function ideaBody(i) {
     sized.textContent = risk <= 0 ? "Enter an amount." : lots < 1 ? `One lot already risks ${cents(lose)}, so this trade is too big for that amount.` : `${count(lots)} ${lots === 1 ? "lot" : "lots"}: lose at most ${cents(lots * lose)}, ${win === null ? "the gain has no upper limit" : `win at most ${cents(lots * win)}`}.`;
   };
   field.oninput = size; size();
-  return [payoff(i), make("ul", {className: "legs num"}, ...i.legs.map((l) => make("li", {}, make("b", {}, l.do), ` ${l.strike ? `${usd(l.strike)} ${l.kind}` : `${COIN[i.coin]} future`} at ${usd(l.price)}`, make("small", {}, l.symbol)))),
+  return [make("ul", {className: "legs num"}, ...i.legs.map((l) => make("li", {}, make("b", {}, l.do), ` ${l.strike ? `${usd(l.strike)} ${l.kind}` : `${COIN[i.coin]} future`} at ${usd(l.price)}`, make("small", {}, l.symbol)))),
     facts([i.type === "future" ? ["Stop", usd(i.stop), i.stop_why] : null, i.type === "future" ? ["Target", usd(i.target), "lower or upper edge of the usual week"] : null,
       ["Most you can lose", `${cents(lose)} a lot`], ["Most you can win", win === null ? "No limit" : `${cents(win)} a lot`], ["Breaks even at", i.even.map(usd).join(" and ")],
       i.race ? ["Target before stop", band(i.race.target, share)] : ["Chance of a profit", band(i.chance, share)],
@@ -189,15 +186,31 @@ function ideaBody(i) {
     make("label", {className: "size"}, "If I am ready to lose this many dollars", field), sized];
 }
 
+// The mix of options that the wild card built by itself. The picture shows only its legs: where each begins to count, and which way.
+const LEG = /^(buy|sell) (\d+) (call|put)s? at \$([\d,.]+)$/;
+function ownMix(w) {
+  const x = w && w.mix;
+  if (!x) return null;
+  const legs = x.legs.map((l) => LEG.exec(l)).map((m) => m && {sign: m[1] === "buy" ? 1 : -1, many: Number(m[2]), way: m[3] === "call" ? 1 : -1, at: Number(m[4].replaceAll(",", "")), words: `$${m[4]}`});
+  const known = data.market.coins[x.coin], spot = known && known.price ? Number(known.price) : null, key = `${x.coin} ${x.ends} ${x.legs}`, n = Math.round(x.win * 100), per = (v) => `${v < 0 ? "\u2212" : ""}\u20b9${Math.abs(v * 100).toFixed(1)}`;
+  const bins = [{name: `${n} of 100 with a profit`, n, kind: "good"}, {name: `${100 - n} without`, n: 100 - n, kind: "bad"}];
+  return make("section", {className: "own-mix"}, make("div", {className: "talk"}, make("p", {className: "kicker"}, `Built by the brain, ${when(x.at)}`), make("h1", {}, `${x.name} on ${COIN[x.coin]}`), make("p", {className: "say"}, `Wins with ${wants(x)}`),
+      make("ul", {className: "legs num"}, ...x.legs.map((l) => make("li", {}, `${l[0].toUpperCase()}${l.slice(1)}`))),
+      facts([["Average result", per(x.average), "for every \u20b9100 at risk, if its view is right"], ["It asks for", per(x.need), x.average < x.need ? "so it doesn\u2019t take this one now" : "so this one pays enough"], ["At best", `${x.pays.toFixed(1)} times`, "what it can lose"], ["Ends", when(x.ends)]]),
+      make("p", {className: "soft fine"}, "No list of known trades was used: it builds mixes from the options on offer and keeps the best. On two years of past prices such mixes lost a little money together, so nothing is proven. Practice money only, not advice.")),
+    make("div", {className: "seen"}, legs.every(Boolean) ? stage("wings", wings, {key, legs, spot, now: spot === null ? "" : `now ${usd(spot)}`}, `What the options do at the end: ${x.legs.join(", ")}.`, "wings") : null,
+      legs.every(Boolean) ? make("p", {className: "soft fine"}, "Each wing is one option, from the price where it starts to count. The bright shape is all of them together: higher is worth more. The money paid or received at the start is not in this picture.") : null,
+      stage("marbles mix", marbles, {key: key + n, bins}, `Of 100 such trades: ${n} with a profit, ${100 - n} without, by its own view.`, "marbles")));
+}
+
 const ends = (i) => i.expiry ? `ends ${when(i.expiry)}` : "up to a week, with a stop";
-function ideaRow(i, open) {
-  const missed = i.checks.filter((c) => c.ok !== true);
-  const side = make("span", {className: "stack num"}, tag(i.passes ? "good" : "", i.passes ? "Passes every rule" : `${passed(i)} of ${i.checks.length} rules`), make("small", {}, `${band(i.average, perHundred)} per $100`));
-  const item = opener(i.name, `${i.hope}. ${ends(i)[0].toUpperCase()}${ends(i).slice(1)}.${missed.length ? ` Misses: ${missed.map((c) => small(c.text)).join("; ")}.` : ""}`, side, ideaBody(i));
-  item.className = "idea";
-  $("details", item).dataset.key = `${i.coin} ${i.name} ${i.expiry}`;
-  if (open) $("details", item).open = true;
-  return item;
+const ruleDots = (i) => make("span", {className: "rules"}, ...i.checks.map((c) => make("i", {className: c.ok === true ? "yes" : "", ariaHidden: "true"})), `${passed(i)} of ${i.checks.length} rules`);
+function tradeCard(i, full) {
+  const missed = i.checks.filter((c) => c.ok !== true), box = make("article", {className: "idea"}, make("h2", {}, i.name), make("p", {className: "soft"}, `${i.hope}. ${ends(i)[0].toUpperCase()}${ends(i).slice(1)}.`),
+    make("div", {className: "badge"}, i.passes ? tag("good", "Passes every rule") : ruleDots(i), make("b", {className: "num"}, `${band(i.average, perHundred)} per $100`)), payoff(i), hundred(i),
+    missed.length ? make("p", {className: "miss"}, `Misses: ${missed.map((c) => small(c.text)).join("; ")}.`) : null, ...(full ? ideaBody(i) : [buttons(more("Orders, size and rules", "idea " + keyOf(i), i.name, () => ideaBody(i)))]));
+  box.dataset.idea = keyOf(i);
+  return box;
 }
 
 // ------------------------------------------------------------------ checklists
@@ -210,28 +223,29 @@ function checkDetail(id, c) {
 }
 
 function caseCard(f, side) {
-  const want = side === "long" ? 1 : -1, n = side === "long" ? f.long : f.short;
-  const items = f.counted.map((id) => {
-    const c = f.checks[id], g = data.market.guide[id], state = c.state === null ? "gone" : c.state === want ? side : "none";
-    const item = opener(g[side], c.now, "", checkDetail(id, c)), head = $("summary > div", item);
-    $("details", item).dataset.key = `${side} ${id}`;
-    head.before(make("i", {className: "bead " + state, ariaHidden: "true"}));
-    head.prepend(make("span", {className: "sr"}, state === side ? "Ticked: " : state === "gone" ? "No data: " : "Not ticked: "));
+  const want = side === "long" ? 1 : -1, all = points(f), mine = all.filter((p) => p.state === want), not = all.filter((p) => p.state !== want);
+  const line = (p, on) => {
+    const item = opener(p.g[side], p.c.now, "", checkDetail(p.id, p.c)), head = $("summary > div", item), state = on ? side : p.gone ? "gone" : "none";
+    $("details", item).dataset.key = `${side} ${p.id}`;
+    head.before(make("i", {className: `bead ${state} ${p.tier}`, ariaHidden: "true"}));
+    head.prepend(make("span", {className: "sr"}, on ? "Ticked: " : p.gone ? "No data: " : "Not ticked: "));
     return item;
-  });
-  return make("section", {className: "case " + side}, make("h2", {}, make("i", {ariaHidden: "true"}, side === "long" ? "\u25B2" : "\u25BC"), ` The case for ${SIDE[side]}`, make("span", {className: "num"}, `${n} of ${f.counted.length}`)), folds(items));
+  };
+  const rest = make("details", {className: "unticked"}, make("summary", {}, `${not.length} not ticked`), folds(not.map((p) => line(p, false))));
+  rest.dataset.key = `${side} not ticked ${f.id}`;
+  return make("section", {className: "case " + side}, make("h2", {}, make("i", {ariaHidden: "true"}, side === "long" ? "\u25B2" : "\u25BC"), ` The case for ${SIDE[side]}`, make("span", {className: "num"}, `${mine.length} of ${all.length}`)),
+    ...KINDS.map((k) => [k, mine.filter((p) => p.tier === k)]).filter(([, list]) => list.length).flatMap(([k, list]) => [make("h3", {}, KIND[k], make("span", {className: "num"}, list.length)), folds(list.map((p) => line(p, true)))]), mine.length ? null : make("p", {className: "soft"}, "Nothing speaks for this side now."), rest);
 }
 
 const SAYS = {1: "Long", "-1": "Short", 0: "Neither", null: "No data"};
-function others(f, grade, words, note) {
-  const list = Object.entries(f.checks).filter(([id]) => !f.counted.includes(id) && data.market.guide[id].grade === grade);
+function droppedChecks(f) {
+  const list = Object.entries({...f.checks, ...f.more}).filter(([id]) => !f.counted.includes(id) && data.market.guide[id].grade === "dropped");
   if (!list.length) return null;
-  const n = (s) => list.filter(([, c]) => c.state === s).length;
-  const item = opener(words, `${list.length} checks. Now: ${n(1)} say Long, ${n(-1)} say Short, ${n(0)} neither. ${note}`, "", [make("ul", {className: "plain-list"}, ...list.map(([id, c]) => {
+  const item = opener("Tested and dropped", `${list.length} checks pointed the wrong way, some of them famous. They have no star.`, "", [make("ul", {className: "plain-list"}, ...list.map(([id, c]) => {
     const g = data.market.guide[id];
     return make("li", {}, make("div", {}, c.state === -1 ? g.short : g.long, make("small", {}, c.now), make("small", {}, `Score ${g.t}. ${g.fails.join(", ")}`)), make("b", {className: "says"}, SAYS[c.state]));
   }))]);
-  $("details", item).dataset.key = grade + f.id;
+  $("details", item).dataset.key = "dropped" + f.id;
   return item;
 }
 
@@ -242,24 +256,23 @@ function ownRecord() {
 }
 
 // ------------------------------------------------------------------ news and the wider world
-const EFFECT = {helps: ["good", "Helps"], hurts: ["short", "Hurts"], neutral: ["", "Neutral"], "no data": ["bad", "No data"], "not tested": ["", "Not tested"], "tested, no use": ["", "Tested, no use"]};
+const EFFECT = {helps: ["long", "Helps"], hurts: ["short", "Hurts"], neutral: ["", "Neutral"], "no data": ["bad", "No data"], "not tested": ["", "Not tested"], "tested, no use": ["", "Tested, no use"]};
 function spark(values) {
   if (!values || values.length < 3) return make("span", {className: "spark"});
-  const W = 90, H = 26, lo = Math.min(...values), hi = Math.max(...values), y = (v) => 3 + (H - 6) * (hi === lo ? 0.5 : (hi - v) / (hi - lo));
-  const picture = svg("svg", {viewBox: `0 0 ${W} ${H}`, class: "spark", "aria-hidden": "true"});
-  picture.append(svg("path", {d: "M" + values.map((v, i) => `${(3 + (W - 8) * i / (values.length - 1)).toFixed(1)} ${y(v).toFixed(1)}`).join("L")}), svg("circle", {cx: W - 5, cy: y(values.at(-1)), r: 2.5}));
+  const W = 240, H = 64, lo = Math.min(...values), hi = Math.max(...values), y = (v) => 3 + (H - 6) * (hi === lo ? 0.5 : (hi - v) / (hi - lo));
+  const picture = svg("svg", {viewBox: `0 0 ${W} ${H}`, class: "spark", preserveAspectRatio: "none", "aria-hidden": "true"});
+  picture.append(svg("path", {d: "M" + values.map((v, i) => `${(3 + (W - 8) * i / (values.length - 1)).toFixed(1)} ${y(v).toFixed(1)}`).join("L"), pathLength: 1}));
   return picture;
 }
-const bigRow = (b) => { const [kind, words] = EFFECT[b.effect]; return make("li", {className: "wide"}, make("div", {}, b.name, make("small", {className: "num"}, b.change + (b.date ? `. Latest figure: ${day(b.date)}` : ""))), spark(b.line), make("b", {className: "num"}, b.value), tag(kind, words + (b.counts ? "" : kind === "good" || kind === "short" ? ", weakly" : ""))); };
+const bigRow = (b) => { const [kind, words] = EFFECT[b.effect]; return make("li", {className: "wide"}, make("div", {}, b.name, make("small", {className: "num"}, b.change + (b.date ? `. Latest figure: ${day(b.date)}` : ""))), spark(b.line), make("b", {className: "num"}, b.value), tag(kind, words + (b.counts ? "" : kind === "long" || kind === "short" ? ", weakly" : ""))); };
 
 // Every screen goes through here: what to say when there is no data, old data, or no data for this coin.
 const wrap = (title, byCoin, body) => {
   const m = data.market;
   if (!m || m.error) return [make("h1", {}, title), make("p", {className: "problem"}, "The market engine has not sent anything yet, or it can't be read. The rest of BinduFlux still works.")];
   const old = m.age > 300 ? make("p", {className: "careful"}, `The market engine last answered ${span(m.age)} ago. Treat everything here as out of date.`) : null;
-  if (!byCoin) return [old, ...body()].filter(Boolean);
   const failed = () => [make("section", {className: "answer"}, make("h1", {}, `No ${COIN[coin]} view right now`), make("p", {className: "problem"}, `${view().error}. The other coin is not affected.`)), brainPanel()];
-  return [coinBar(), old, ...(view().error ? failed() : body())].filter(Boolean);
+  return [old, ...(byCoin && view().error ? failed() : body())].filter(Boolean);
 };
 
 // Every source, and with them the live line that BinduFlux AI listens to.
@@ -296,40 +309,46 @@ function decisionBar(list) {
   picture.addEventListener("pointermove", show); picture.addEventListener("pointerdown", show);
   picture.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse") { out.textContent = idle; mark.setAttribute("visibility", "hidden"); } });
   out.textContent = idle;
-  return [make("h3", {}, "Its last decisions"), make("p", {className: "soft"}, `One block for every 15 minutes, newest on the right. The tallest are trades. A smaller one shows how strongly its signs leaned while it waited.${list[0].at > at(0) ? ` Written down since ${when(list[0].at)}.` : ""}`), make("div", {className: "decisions"}, picture),
+  return [make("h3", {}, "Its last decisions"), make("p", {className: "soft"}, `One block for every 15 minutes. Tall ones are trades, small ones show how strongly its signs leaned while it waited.${list[0].at > at(0) ? ` Written down since ${when(list[0].at)}.` : ""}`), make("div", {className: "decisions"}, picture),
     make("p", {className: "keys soft"}, ...kinds.map((k) => make("span", {}, make("i", {className: "key " + k, ariaHidden: "true"}), BLOCK[k][3])), acted ? make("span", {}, make("i", {className: "key acted", ariaHidden: "true"}), "Opened, changed or closed a trade") : null), out];
 }
-// The same in words, newest first. Quarters in which nothing changed are one line.
-function decisionWords(list) {
-  const out = [], hour = (s) => ist(s, {hour: "numeric", minute: "2-digit"});
-  for (const d of [...list].reverse()) {
-    const last = out.at(-1), kind = blockOf(d);
-    if (last && !d.acted && !last.acted && last.kind === kind && last.head === d.head && last.from === d.at + 900) last.from = d.at;
-    else out.push({...d, kind, from: d.at});
-  }
-  return said(out.map((d) => [`${hour(d.from)} to ${hour(d.at + 900)}: ${d.head}`, `${d.why} ${BLOCK[d.kind][3]}.`]));
+
+// The mind as a picture: small on Market, large on its own page.
+function mindPicture(key, c, small, step = -1) {
+  const b = data.market.brain, s = c.thinking.steps, wrong = s.find((x) => x.title.startsWith("What would prove"));
+  return stage(key, mind, {key: coin, small, at: c.thinking.at, families: c.families, side: c.side, step, chosen: choice, pick: (name) => { if (small) { location.hash = "#thinking"; return; } choice = name; openFamily(name); },
+    figure: {strong: Boolean(c.strong), win: c.best ? c.best.win : undefined, open: /^(Open|Add)/.test(c.head), watch: wrong ? wrong.lines.length : 0, finished: b.report ? b.report.finished : 0, enough: b.report ? b.report.enough : 0}},
+  `${c.live} of ${c.angles} angles have data. ${c.families.filter((f) => f.side).map((f) => `${f.name} leans ${f.side}`).join(", ") || "No family leans to a side"}. Together: ${c.side ? `leans ${c.side}` : "no clear side"}.`, small ? "orb" : "mind");
+}
+
+function openTrade(t) {
+  const lit = (t.signs || []).filter(([, on]) => on), money = t.result === null ? "no price now" : inr(t.result);
+  return make("article", {className: "held"}, make("h3", {}, `${t.name}, ${COIN[t.coin]}`), make("p", {className: "badge"}, tag(DO[t.do] || "", t.do), make("b", {className: "num"}, money)),
+    stage("rope " + t.id, rope, {result: t.result, risk: t.risk, left: `\u2212${inr(t.risk)}`}, `Result now: ${money}. Most it can still lose: ${inr(t.risk)}.`, "rope"),
+    make("p", {className: "soft"}, `Earns if ${t.hope}. Most it can still lose: ${inr(t.risk)}.${t.outlook ? ` Chance that it still ends well: ${Math.round(t.outlook.win * 100)} in 100.` : ""}`),
+    t.signs && t.signs.length ? make("p", {className: "rules"}, ...t.signs.map(([, on]) => make("i", {className: on ? "yes" : "", ariaHidden: "true"})), `${lit.length} of ${t.signs.length} signs that its move is over`) : null,
+    more("Why it holds this", "trade " + t.id, `${t.name}, ${COIN[t.coin]}`, () => [make("p", {}, `${t.kind}: ${t.why}. ${t.detail}.${t.expiry ? ` The options end on ${when(t.expiry)}.` : ""}${t.advice ? ` ${t.advice}` : ""}`), lit.length ? said(lit.map(([w]) => w)) : null].filter(Boolean)));
 }
 
 function brainPanel() {
-  const b = data.market.brain, box = (...kids) => make("section", {className: "brain"}, make("h2", {}, "BinduFlux AI says"), ...kids);
+  const b = data.market.brain, box = (...kids) => scene("ai", "BinduFlux AI", "brain", make("h2", {}, "BinduFlux AI says"), ...kids);
   if (!b) return box(make("p", {className: "soft"}, "It has not looked at the market yet."));
   const c = b.error ? b : b.coins[coin], a = b.account, count100 = (n) => `${Math.round(n * 100)} in 100`;
   const alarms = (b.alarms || []).map(([what, then]) => make("p", {className: "problem"}, `Safety gate: ${what}. ${then}`));
-  const held = a && a.open.length ? rows(a.open.map((t) => row(`${t.name}, ${COIN[t.coin]}`, `Earns if ${t.hope}. ${t.kind}: ${t.why}. ${t.detail}.${t.expiry ? ` The options end on ${when(t.expiry)}.` : ""} Most it can still lose: ${inr(t.risk)}.${t.advice ? ` ${t.advice}` : ""}${t.outlook ? ` Chance that it still ends well: ${count100(t.outlook.win)}.` : ""}${(t.signs || []).some(([, on]) => on) ? ` Signs that its move is over, ${t.signs.filter(([, on]) => on).length} of ${t.signs.length}: ${t.signs.filter(([, on]) => on).map(([w]) => w).join("; ")}.` : ""}`, make("span", {className: "stack num"}, tag(DO[t.do] || "", t.do), make("small", {}, t.result === null ? "no price now" : inr(t.result)))))) : null;
+  const held = a && a.open.length ? make("div", {className: "holding"}, ...a.open.map(openTrade)) : null;
   if (c.error || !a) return box(...alarms, make("p", {className: "problem"}, `${c.error || "The practice account can't be shown right now"}.`), held);
   const old = data.market.at - b.at > 900;
   const lines = c.change.map((x) => make("li", {}, typeof x === "string" ? x : `${x.text} ${when(x.at)}.`));
   const best = c.best, past = c.decisions || [], news = b.adviser && b.adviser.news;
-  const reasons = [c.notes.length ? rows(c.notes.map(([what, then]) => row(what, then))) : make("p", {className: "soft"}, "Nothing special about this moment."),
+  const reasons = () => [make("h3", {}, "What would change this"), make("ul", {className: "lines"}, ...lines.map((l) => l.cloneNode(true))), make("h3", {}, "True right now"), c.notes.length ? rows(c.notes.map(([what, then]) => row(what, then))) : make("p", {className: "soft"}, "Nothing special about this moment."),
     best ? make("h3", {}, "Best trade on its list") : null,
-    best ? facts([[best.name, best.kind, `Earns if ${best.hope}: ${best.legs}`], ["Ends with a profit", count100(best.win), `in ${count(best.played)} simulated price paths`], ["Average result", Math.abs(best.average) < 0.005 ? "About \u20b90" : `${best.average > 0 ? "+" : ""}${inr(best.average * 100)}`, "for every \u20b9100 at risk, after costs"], ["Usual length", span(best.hours * 3600)]]) : null].filter(Boolean);
-  const book = [facts([["Account", inr(a.equity), `started with ${inr(a.start)}`], ["At risk now", inr(a.risk)], ["Trades in 7 days", String(a.week), "it aims for 2 or more"], ["Finished trades", String(a.finished), a.finished ? `${a.won} made money` : "none yet"]]),
+    best ? facts([[best.name, best.kind, `Earns if ${best.hope}: ${best.legs}`], ["Ends with a profit", count100(best.win), `in ${count(best.played)} simulated price paths`], ["Average result", Math.abs(best.average) < 0.005 ? "About \u20b90" : `${best.average > 0 ? "+" : ""}${inr(best.average * 100)}`, "for every \u20b9100 at risk, after costs"], ["Usual length", span(best.hours * 3600)]]) : null,
+    news && news.mood && data.market.at - news.at < 86400 ? make("h3", {}, "The news") : null, news && news.mood && data.market.at - news.at < 86400 ? make("p", {}, `The news as its reasoning model read it, ${when(news.at)}: ${news.mood.text}`) : null].filter(Boolean);
+  const book = () => [facts([["Account", inr(a.equity), `started with ${inr(a.start)}`], ["At risk now", inr(a.risk)], ["Trades in 7 days", String(a.week), "it aims for 2 or more"], ["Finished trades", String(a.finished), a.finished ? `${a.won} made money` : "none yet"]]), make("p", {className: "soft"}, "Practice money only, no real orders. Not yet proven to make money."),
     a.closed.length ? make("h3", {}, "Last finished") : null, a.closed.length ? rows(a.closed.map((t) => row(`${t.name}, ${COIN[t.coin]}`, `${t.kind}. Closed ${when(t.closed)}: ${t.reason}.`, make("span", {className: "num"}, inr(t.result))))) : null].filter(Boolean);
-  return box(...alarms, make("p", {className: "say"}, c.head), make("p", {}, c.why), c.strong ? make("p", {className: "careful"}, `Strong chance. ${c.strong}.`) : null, old ? make("p", {className: "problem"}, `This is from ${when(b.at)} and may be out of date.`) : null,
-    ...(past.length ? decisionBar(past) : []), make("p", {className: "soft"}, `It looks at the market every minute. It searches all trades again every 15 minutes, and every 5 minutes while there is a strong chance. Last search: ${when(c.thinking.at)}.`),
-    news && news.mood && data.market.at - news.at < 86400 ? make("p", {}, `The news as its reasoning model read it, ${when(news.at)}: ${news.mood.text}`) : null, held, make("h3", {}, "What would change this"), make("ul", {className: "lines"}, ...lines),
-    folds([opener("Reasons and best trade", null, c.side ? tag(c.side, `Leans ${c.side}`) : tag("", "No clear side"), reasons), ...(past.length ? [opener("Its last decisions in words", null, "", [decisionWords(past)])] : []), opener("Practice account", null, make("span", {className: "num"}, inr(a.equity)), book)]), make("p", {className: "links"}, make("a", {href: "#thinking"}, "See its full thinking, step by step")),
-    make("p", {className: "soft"}, "Practice money only, no real orders. Not yet proven to make money."));
+  return box(...alarms, make("div", {className: "brain-top"}, mindPicture("orb", c, true), make("div", {}, make("p", {className: "say"}, c.head), make("p", {}, c.why), c.strong && !c.why.includes(c.strong) ? make("p", {className: "careful"}, `Strong chance. ${c.strong}.`) : null, old ? make("p", {className: "problem"}, `This is from ${when(b.at)} and may be out of date.`) : null, b.wildcard && b.wildcard.words ? make("p", {className: "soft"}, b.wildcard.words) : null,
+      buttons(link("#thinking", "Watch it think"), more("Reasons and best trade", "reasons", "Why it says this", reasons), more(`Practice account ${inr(a.equity)}`, "account", "Practice account", book)))),
+    held, ...(past.length ? [make("div", {className: "bar-box"}, ...decisionBar(past))] : []));
 }
 
 // Why price moved: each unusual move as a picture and as the report that was written when it was found.
@@ -385,6 +404,7 @@ function whyPriceMoved(b) {
 // The reasoning model: a second opinion that can only make a trade smaller or later.
 const VERDICT = {agree: ["good", "No objection"], hold: ["good", "No objection"], half: ["doing", "Half the size"], halve: ["doing", "Close half"], wait: ["doing", "Wait"]};
 const NEWS_WAY = {up: "Such news usually lifts prices", down: "Such news usually presses prices", unclear: "Which way it pushes is unclear"};
+const NEWS_WORD = {new: "New in this reading", "goes on": "The story goes on", "as before": "Nothing new since the reading before", over: "Over"};
 function secondOpinion(a) {
   const out = [heading("What the reasoning model says", "A language model reads the news and looks for reasons against a trade. It sees only facts that our program has read, and it can only make a trade smaller or later. Every number and name it writes is compared with those facts. What does not match is thrown away.")];
   if (!a || !a.on) return [...out, make("p", {className: "soft"}, "Not connected yet. The tested rules decide alone.")];
@@ -392,7 +412,7 @@ function secondOpinion(a) {
   if (a.silent) out.push(make("p", {className: "problem"}, "It did not answer three times in a row. The rules decide alone, and it is asked again after an hour."));
   out.push(facts([["Cost this month", a.spent === null ? "Not known" : inr(a.spent), a.spent === null ? "its money book can't be read, so it stays silent" : `it stops at ${inr(a.most)}`], ["Questions", count(a.asked), a.thrown ? `${count(a.thrown)} statements thrown away` : "nothing thrown away yet"],
     ["Its objections", r.objected[0] < r.enough ? "Too few to judge" : r.counts ? "They count" : "No longer count", `${r.objected[0]} with a known result${further(r.objected[1])}. After a yes: ${r.agreed[0]}${further(r.agreed[1])}`]]));
-  if (a.news) out.push(make("h3", {}, `The news as it read it, ${when(a.news.at)}`), a.news.mood ? make("p", {}, a.news.mood.text) : null, a.news.stories.length ? rows(a.news.stories.map((s) => row(s.text, `${s.view ? `Its own view: ${s.view} ` : ""}${s.outlets === 1 ? "One outlet, not confirmed" : `${s.outlets} outlets`}. ${NEWS_WAY[s.push]}.${s.fresh ? " Less than three hours old." : ""}`, tag("", `${s.weight[0].toUpperCase()}${s.weight.slice(1)}`)))) : make("p", {className: "soft"}, "No story that matters."));
+  if (a.news) out.push(make("h3", {}, `The news as it read it, ${when(a.news.at)}`), a.news.read || a.news.since ? make("p", {className: "soft"}, [a.news.read ? `It read ${count(a.news.read)} ${a.news.read === 1 ? "headline" : "headlines"}. No headline is read twice.` : "", a.news.since || ""].filter(Boolean).join(" ")) : null, a.news.mood ? make("p", {}, a.news.mood.text) : null, a.news.stories.length ? rows(a.news.stories.map((s) => row(s.text, `${s.view ? `Its own view: ${s.view} ` : ""}${s.outlets === 1 ? "One outlet, not confirmed" : `${s.outlets} outlets`}. ${NEWS_WAY[s.push]}.${s.fresh ? " Less than three hours old." : ""}${NEWS_WORD[s.word] ? ` ${NEWS_WORD[s.word]}${s.first && s.last ? s.first === s.last ? `, heard ${when(s.first)}` : `, first heard ${when(s.first)}, last ${when(s.last)}` : ""}.` : ""}`, tag("", `${s.weight[0].toUpperCase()}${s.weight.slice(1)}`)))) : make("p", {className: "soft"}, "No story that matters."));
   if (a.looks.length) out.push(make("h3", {}, "Trades it was asked about"), folds(a.looks.map((l) => opener(l.words, `${when(l.at)}. ${l.told}`, tag(...VERDICT[l.verdict]), [said([...resting(l.objections), ...resting([l.against]).map(([t, f]) => [`Strongest point against it: ${t}`, f]), ...resting([l.watch]).map(([t, f]) => [`What would show it is wrong: ${t}`, f]),
     ...(l.missing ? [`What it could not see: ${l.missing}`] : []), ...l.struck.map((t) => [`Thrown away: ${t}`, "Our program could not find this in the facts."])])]))));
   if (a.week) out.push(folds([opener("Its look back at the week", when(a.week.at), "", [["What went well", a.week.well], ["What went badly", a.week.badly], ["What a person should check", a.week.check]].flatMap(([t, list]) => list.length ? [make("h3", {}, t), said(resting(list))] : []))]));
@@ -423,76 +443,170 @@ function sideAccounts(list, held) {
 }
 
 const JOB = {direction: "speaks about direction", simulator: "shapes the simulated prices", rules: "matters in its own moment: can change size, timing or type", lines: "helps to place loss lines and targets", exits: "follows an open trade", failed: "failed our test, so it has no say", shown: "shown only, not proven useful"};
+const AFTER = [["angles", "Everything it watches"], ["model", "Reasoning model"], ["whatif", "What if"], ["moves", "Why price moved"]];
+const WILD = ["wild", "Wild card"];   // only once the engine has sent one
+const familyBody = (f) => f.says.length ? [make("ul", {className: "lines"}, ...f.says.map(([t, job, waits, on]) => make("li", {}, t, make("small", {}, JOB[job]), on.length ? make("small", {}, `Counts now: ${on.join("; ")}`) : waits.length ? make("small", {}, `Waits for: ${waits.join("; ")}`) : null)))] : [make("p", {className: "soft"}, "Not in yet.")];
+const familyNote = (f) => f.live < f.all ? `${f.all - f.live} of ${f.all} have no data right now` : `${f.all} angles`;
+function openFamily(name) {
+  const f = data.market.brain.coins[coin].families.find((x) => x.name === name);
+  if (!f) return;
+  drawers.set("family", [name, () => [make("p", {className: "soft"}, familyNote(f), " ", f.side ? tag(f.side, `Leans ${f.side}`) : ""), ...familyBody(f)]]);
+  render(); openSheet("family");
+}
+const stepBody = (s) => [make("p", {className: "say"}, s.answer), make("ul", {className: "lines"}, ...s.lines.map((t) => make("li", {}, t))), s.check ? make("p", {className: "check"}, make("b", {}, "Check it yourself: "), s.check) : null].filter(Boolean);
+// The ten steps of its last round of thinking, one at a time, each with its own figure around the decision.
+function goThought(k, keep = false) { const n = data.market.brain.coins[coin].thinking.steps.length; thought = Math.max(-1, Math.min(n - 1, k)); choice = null; if (!keep) stopThoughts(); render(); }
+function stopThoughts() { clearInterval(playing); playing = 0; }
+function playThoughts() {
+  if (playing) { stopThoughts(); return render(); }
+  stages.get("mind")?.art.replay();
+  goThought(0);
+  playing = setInterval(() => { if (document.hidden || $("#sheet").open) return; const c = data.market.brain.coins?.[coin]; if (shown !== "thinking" || !c || c.error || thought >= c.thinking.steps.length - 1) { stopThoughts(); return render(); } goThought(thought + 1, true); }, 5200);
+  render();
+}
+function thoughtCard(c) {
+  const steps = c.thinking.steps, s = steps[thought], press = (words, act, label) => { const b = make("button", {type: "button", className: "plain", onclick: act}, words); if (label) b.setAttribute("aria-label", label); return b; };
+  const dots = make("div", {className: "beats" + (playing ? " playing" : "")}, ...steps.map((x, k) => { const b = make("button", {type: "button", className: k < thought ? "done" : k === thought ? "here" : "", onclick: () => goThought(k)}, make("i")); b.setAttribute("aria-label", `Step ${k + 1}: ${x.title}`); if (k === thought) b.setAttribute("aria-current", "step"); return b; }));
+  const card = make("div", {className: "thought"}, dots, ...(s ? [make("h2", {}, s.title), make("p", {className: "say" + (s.answer.length > 60 ? " long-say" : "")}, s.answer), buttons(more("Its full reasoning", "step", s.title, () => stepBody(s)))]
+    : [make("h1", {}, `${COIN[coin]}: ${c.head.toLowerCase()}`), make("p", {}, c.why), make("p", {className: "soft"}, `Every light is one angle, ${c.live} of ${c.angles} with data. Teal families lean Long, orange ones Short. Turn it, or tap a family.`)]),
+    make("div", {className: "pilot"}, press("Back", () => goThought(thought - 1), "Step back"), make("button", {type: "button", onclick: playThoughts}, playing ? "Pause" : `Play its ${ist(c.thinking.at, {hour: "numeric", minute: "2-digit"})} thinking`), press("Next", () => goThought(thought + 1), "Next step")));
+  let from = null;   // a swipe turns the page on a phone
+  card.addEventListener("touchstart", (e) => { from = [e.touches[0].clientX, e.touches[0].clientY]; }, {passive: true});
+  card.addEventListener("touchend", (e) => { const x = e.changedTouches[0].clientX - from[0], y = e.changedTouches[0].clientY - from[1]; if (Math.abs(x) > 50 && Math.abs(x) > 2 * Math.abs(y)) goThought(thought + (x < 0 ? 1 : -1)); });
+  return card;
+}
+// The wild card: the part of BinduFlux AI that asks whether it is too careful, and tries unusual ideas with a small purse. An idea speaks about how far price goes, never which way:
+// side 1 is farther than expected, -1 less far, and what it made is positive when it was right. Sentences and numbers are the engine's.
+const farther = (x) => `${Math.abs(x * 100).toFixed(0)}% ${x >= 0 ? "farther" : "less far"}`, wants = (t) => t.wants || (t.side ? t.side > 0 ? "a rise" : "a fall" : "a large move, up or down"), SOURCE = {search: "Its own search", "a missed move": "Missed moves"};
+function wildCard(w) {
+  const out = [heading("Wild card", w.words || ""), make("p", {className: "soft"}, "It keeps asking whether the brain is too careful, and tries unusual ideas with a small purse of practice money. None of them is proven.")];
+  const g = w.ideas, m = w.meter, p = w.purse, t = w.trade;
+  if (g && g.alive) {
+    const each = [1, 2, 5, 10, 20, 50].find((n) => g.alive / n <= 500) || 100, named = w.speaking || [], told = make("output", {className: "told"});
+    const tell = (id) => { const q = named.find((o) => o.id === id); told.replaceChildren(...(q ? [make("b", {}, `${q.says}: ${COIN[q.coin]} goes ${q.side > 0 ? "farther" : "less far"} than expected within ${q.hours} hours`), make("span", {}, `Seen ${q.seen} times, right ${q.won}. Price went ${farther(q.side * q.made)} than our forecast; we count on ${farther(q.side * q.believed)}. This says nothing about up or down.`)] : [make("span", {}, `${g.words} ${each > 1 ? `One dot stands for ${each}` : "Each dot is one"}, bright ones speak now.${named.length ? " Large ones: rings running out mean farther than expected, a closed ring less far. Tap one." : ""}`)])); };
+    out.push(make("div", {className: "galaxy-box"}, stage("colony", colony, {...g, each, named, tell}, `${g.alive} ideas are alive, ${g.speaking} speak now, ${g.born} were born and ${g.died} died in the last weekly round.`, "colony"), told));
+    if (g.from) out.push(facts(Object.entries(g.from).map(([k, n]) => [SOURCE[k] || k, count(n), "ideas came from here"])));
+  }
+  if (m) {
+    const mark = make("i", {ariaHidden: "true"}); if (m.place !== null && m.place !== undefined) mark.style.left = `${(Math.max(-1, Math.min(1, m.place)) + 1) * 50}%`; else mark.hidden = true;
+    out.push(make("h3", {}, "Is the brain too careful?"), make("p", {className: "say"}, m.say), make("div", {className: "careful-line"}, make("div", {className: "string"}, mark), make("p", {className: "ends"}, make("span", {}, "Right to wait"), make("span", {}, "Too careful"))), m.words ? make("p", {}, m.words) : null);
+  }
+  if (t) out.push(make("h3", {}, t.paper ? "Its trade now, without money" : "Its trade now"), t.paper ? make("p", {className: "soft"}, "This one goes on without money, only to learn from it.") : null, facts([[`${t.name}, ${COIN[t.coin]}`, `Wants ${wants(t)}`, t.legs.join(", ")], ["Now", inr(t.worth), "if closed now"], ["Can lose", inr(t.risk), "at most"], ["Can win", t.best === null ? "no fixed limit" : inr(t.best), "at best"], ["Ends", when(t.ends)]]), t.why ? make("p", {}, t.why) : null);
+  else if (w.why_not) out.push(make("h3", {}, "Its trade now"), make("p", {}, w.why_not));
+  if (p) out.push(make("h3", {}, "Its purse"), make("p", {className: "num"}, p.words), p.trades ? make("p", {className: "num"}, `${p.trades} finished, ${p.won} won, ${inr(p.made)} in all.`) : null);
+  if (w.asked && w.asked.length) out.push(make("h3", {}, "What it asked the brain"), make("ol", {className: "asked"}, ...w.asked.map((q) => make("li", {}, make("small", {className: "num"}, when(q.at)), make("b", {}, q.asked), ...[["Found", q.found], ["Did", q.did], ["Came of it", q.came]].filter(([, x]) => x).map(([k, x]) => make("p", {}, make("span", {}, k), x))))));
+  if (w.trades && w.trades.length) out.push(make("h3", {}, "Finished"), rows(w.trades.map((x) => row(`${x.name}, ${COIN[x.coin]}`, `Wanted ${wants(x)}. ${when(x.closed)}. ${x.why}.`, make("span", {className: "num"}, inr(x.made))))));
+  return out;
+}
+
 function thinkingPage() {
   const b = data.market.brain, c = b && !b.error ? b.coins[coin] : null;
   if (!c || c.error) return [make("h1", {}, "Its thinking"), make("p", {className: "problem"}, b ? `${b.error || c.error}.` : "It has not looked at the market yet.")];
-  const step = (s, k) => make("section", {className: "step"}, make("h2", {}, make("span", {className: "num soft"}, `${k + 1}`), s.title), make("p", {className: "say"}, s.answer), make("ul", {className: "lines"}, ...s.lines.map((t) => make("li", {}, t))),
-    s.check ? make("p", {className: "check"}, make("b", {}, "Check it yourself: "), s.check) : null);
-  const angles = c.families.map((f) => opener(f.name, f.live < f.all ? `${f.all - f.live} of ${f.all} have no data right now` : `${f.all} angles`, f.side ? tag(f.side, SIDE[f.side]) : "", [f.says.length ? make("ul", {className: "lines"}, ...f.says.map(([t, job, waits, on]) => make("li", {}, t, make("small", {}, JOB[job]), on.length ? make("small", {}, `Counts now: ${on.join("; ")}`) : waits.length ? make("small", {}, `Waits for: ${waits.join("; ")}`) : null))) : make("p", {className: "soft"}, "Not in yet.")]));
+  thought = Math.min(thought, c.thinking.steps.length - 1);
+  const angles = c.families.map((f) => opener(f.name, familyNote(f), f.side ? tag(f.side, SIDE[f.side]) : "", familyBody(f)));
   const then = b.account ? b.account.open.filter((t) => t.coin === coin && t.thinking) : [];
-  return [make("section", {className: "answer"}, make("h1", {}, `${COIN[coin]}: ${c.head.toLowerCase()}`), make("p", {}, c.why), make("p", {className: "soft"}, `Its full thinking from ${when(c.thinking.at)}. It thinks everything through again every 15 minutes, and every 5 minutes while there is a strong chance.`)),
-    ...c.thinking.steps.map(step), ...secondOpinion(b.adviser), ...whatIf(b.whatif), ...sideAccounts(b.sides, b.holding || {}), ...whyPriceMoved(b), heading("Everything it watches", `${c.live} of ${c.angles} angles have data. What they are for:`), rows(Object.entries(JOB).filter(([k]) => c.jobs[k]).map(([k, words]) => row(words[0].toUpperCase() + words.slice(1), "", make("span", {className: "num"}, String(c.jobs[k]))))), folds(angles),
-    then.length ? heading("What it thought when it opened the trades that are open now") : null, then.length ? folds(then.map((t) => opener(t.name, when(t.opened), "", t.thinking.steps.map(step)))) : null];
+  const parts = {
+    angles: () => [heading("Everything it watches", `${c.live} of ${c.angles} angles have data. What they are for:`), make("ul", {className: "jobs"}, ...Object.entries(JOB).filter(([k]) => c.jobs[k]).map(([k, words]) => make("li", {}, make("b", {className: "num"}, String(c.jobs[k])), words))), folds(angles),
+      then.length ? heading("What it thought when it opened the trades that are open now") : null, then.length ? folds(then.map((t) => opener(t.name, when(t.opened), "", t.thinking.steps.flatMap((s) => [make("h3", {}, s.title), ...stepBody(s)])))) : null],
+    model: () => secondOpinion(b.adviser), whatif: () => [...whatIf(b.whatif), ...sideAccounts(b.sides, b.holding || {})], moves: () => whyPriceMoved(b), wild: () => wildCard(b.wildcard)};
+  if (part === "wild" && !b.wildcard) part = "angles";
+  const under = parts[part]();
+  return [thought >= 0 ? make("h1", {className: "sr"}, `${COIN[coin]}: its thinking`) : null, make("section", {className: "mind-box"}, mindPicture("mind", c, false, thought), thoughtCard(c)),
+    make("p", {className: "soft fine"}, `From ${when(c.thinking.at)}. It thinks everything through again every 15 minutes, and every 5 minutes while there is a strong chance.`),
+    chooser("More about BinduFlux AI", b.wildcard ? [WILD, ...AFTER] : AFTER, part, (id) => { part = id; }), make("div", {className: "under"}, ...(under.length ? under : [make("p", {className: "soft"}, "Nothing here yet.")]).filter(Boolean))];
+}
+
+// Small and large accounts as two crowds. The numbers are the engine's; a crowd is drawn only when its number is there.
+function crowdScene(v) {
+  const small = v.crowd.find((c) => c.name.startsWith("Small traders")), large = v.crowd.find((c) => c.name.startsWith("Largest accounts")), ratio = (c) => c && parseFloat(c.value) > 0 ? parseFloat(c.value) : null;
+  const groups = [ratio(small) && {name: "Small traders", ratio: ratio(small), many: 150, size: 3.4}, ratio(large) && {name: "Largest accounts", ratio: ratio(large), many: 22, size: 9}].filter(Boolean), mood = v.crowd.find((c) => c.name.startsWith("Fear"));
+  const strings = v.crowd.map((c) => [c, /^higher than (\d+)%/.exec(c.detail)]).filter(([, m]) => m);
+  return scene("crowd", "The crowd", "split", talk(make("h2", {}, "What traders are doing"), groups.length ? make("p", {}, groups.map((g) => `${g.name}: ${g.ratio} longs for each short.`).join(" ")) : make("p", {className: "soft"}, "The crowd can't be read right now."),
+    mood ? make("p", {className: "num"}, `Fear and Greed: ${mood.value}.`) : null,
+    make("ul", {className: "strings"}, ...strings.map(([c, m]) => { const bead = make("i", {ariaHidden: "true"}); bead.style.left = `${m[1]}%`; return make("li", {}, make("span", {}, c.name), make("b", {className: "num"}, c.value), make("div", {className: "string"}, bead), make("small", {}, c.detail)); })),
+    buttons(more("All crowd numbers", "crowd", "What traders are doing", () => [v.crowd.length ? rows(v.crowd.map((c) => row(c.name, c.detail, make("span", {className: "num"}, c.value)))) : make("p", {}, "Nothing to show right now.")]))),
+    groups.length ? make("div", {className: "seen"}, stage("crowd", crowd, groups, groups.map((g) => `${g.name}: ${g.ratio} longs for each short`).join(", "), "crowd"), make("p", {className: "ends"}, make("span", {}, "Long"), make("span", {}, "Short"))) : null);
+}
+
+function optionScene(v) {
+  const o = v.options, gap = o && o.moved !== null ? o.index - o.moved : null;
+  return scene("options", "Options", "split flip", talk(make("h2", {}, "What option prices say"), ...(o ? [make("p", {className: "say"}, gap === null ? "How price really swung is not known" : Math.abs(gap) < 5 ? "Priced about right for recent moves" : gap > 0 ? "Dear for recent moves" : "Cheap for recent moves"),
+      make("ul", {className: "keys2 num"}, make("li", {}, make("i", {className: "dots"}), "Swings expected", make("b", {}, `${o.index.toFixed(0)}% a year`)), make("li", {}, make("i"), "Swings that happened", make("b", {}, o.moved === null ? "no data" : `${o.moved.toFixed(0)}% a year`)))] : [make("p", {className: "problem"}, "The worldwide options feed is out of date, so nothing is shown.")]),
+    o ? buttons(more("More from options", "options", "What option prices say", () => [optionFacts(o)])) : null), o ? stage("waves", waves, {expected: o.index, happened: o.moved}, `Options expect swings of ${o.index.toFixed(0)}% a year`, "waves") : null);
+}
+
+function dayScene() {
+  const t = data.market.today;
+  return scene("day", "Today", "split", talk(make("h2", {}, "Today"), todayBlock(), buttons(link("#news", "See what is coming"))), stage("dial", dial, {hours: t.hours, hour: new Date(data.market.at * 1000).getUTCHours(), day: t.day}, `${t.day}. Each petal is one hour in India, as long as moves in that hour usually are.`, "dial"));
+}
+
+function levelScene(v) {
+  return scene("levels", "Prices worth knowing", "tall split flip", talk(make("h2", {}, "Prices worth knowing"), make("p", {className: "soft"}, "Each at its true distance from price now."), buttons(more("With distances", "levels", "Prices worth knowing", () => [ladder(v)]))),
+    stage("shaft", shaft, {levels: v.levels.map((l) => ({name: l.name, price: l.price, words: usd(l.price)})), price: v.price, now: usd(v.price)}, `Price now ${usd(v.price)}. ${v.levels.map((l) => `${l.name} ${usd(l.price)}`).join(", ")}.`, "shaft"));
 }
 
 const marketScreens = {
   thinking: () => wrap("Its thinking", true, thinkingPage),
 
   market: () => wrap("Market", true, () => {
-    const v = view(), m = v.market, week = v.frames[1], all = allSources(), bad = all.filter((h) => !h.ok).length;
-    return [make("section", {className: "first"}, heading("Trend on each chart", "What each chart looks like now. A picture of the present, not a forecast."), trendStrip(v.trends)),
-      make("div", {className: "top"}, make("section", {className: "answer"}, make("h1", {}, v.verdict.headline), beads(week, true), make("p", {}, v.verdict.ticks, " ", tag(...TRUST[week.trust])), make("p", {className: "soft"}, v.verdict.past),
-          week.ends ? make("p", {className: "num"}, `Price has to ${week.side === "short" ? "rise above" : "fall below"} ${usd(week.ends)} for this view to stop leaning ${week.side}.`) : null,
-          v.verdict.careful ? make("p", {className: "careful"}, v.verdict.careful) : null, make("p", {className: "links"}, make("a", {href: "#checklist", onclick: () => { horizon = "medium"; }}, "See both checklists"), make("a", {href: "#trades"}, "See trade ideas"))),
-        make("section", {className: "brief"}, make("h2", {}, "In short"), make("dl", {className: "num"}, ...v.brief.map((b) => make("div", {}, make("dt", {}, b.topic), make("dd", {}, b.text)))))), brainPanel(), guideRow(),
-      heading("Short, medium and long term", "Each bead is one check that passed our test on nine years of history. Only the 7-day view has shown an edge on years it had not seen."),
-      make("div", {className: "frames"}, ...v.frames.map(frameCard)),
-      heading("Price, and how far it usually gets in a week", "The shaded area is where price ends 8 times in 10, the darker part 5 in 10. The bars below show what the 7-day view said each day."), priceChart(v),
-      m ? heading(`What suited ${m.name.toLowerCase()} markets like this one`, "How simple strategies did in the same kind of market since 2017, after costs. A map for research, not proof.") : heading("Kind of market", "Not enough data to say."),
-      m ? playbook(m) : null, two(make("section", {}, make("h2", {}, "Today"), todayBlock()), make("section", {}, make("h2", {}, "Prices worth knowing"), ladder(v))),
-      two(make("section", {}, make("h2", {}, "What traders are doing"), rows(v.crowd.map((c) => row(c.name, c.detail, make("span", {className: "num"}, c.value))))), make("section", {}, make("h2", {}, "What option prices say"), optionFacts(v.options))),
-      make("p", {className: "sources"}, make("a", {href: "#sources"}, bad ? `${bad} of ${all.length} sources are out of date` : `All ${all.length} sources are up to date`), ` Updated ${clock(data.market.at)}.`)];
+    const v = view(), m = v.market, f = v.frames.find((x) => x.id === "medium"), all = allSources(), bad = all.filter((h) => !h.ok).length;
+    return [scene("now", "Elephants", "hero", trendLanes(v.trends), ...elephantScene(v)),
+      scene("scales", "The pull", "split flip", talk(make("h2", {}, v.verdict.headline), make("p", {}, tag(...TRUST[f.trust])), f.ends ? make("p", {className: "num"}, `Price has to ${f.side === "short" ? "rise above" : "fall below"} ${usd(f.ends)} for this view to stop leaning ${f.side}.`) : null,
+          v.verdict.careful ? make("p", {className: "careful"}, v.verdict.careful) : null, buttons(link("#checklist", "See every check"), more("What happened before", "past", "After weeks like this", () => [make("p", {}, v.verdict.ticks), make("p", {}, v.verdict.past), make("p", {className: "soft"}, "The stars that count passed our test on nine years of history. Only the 7-day view has shown an edge on years it had not seen.")]))), galaxyPicture(f, "galaxies")),
+      brainPanel(), crowdScene(v), optionScene(v), dayScene(), levelScene(v),
+      scene("suited", "What suited", "wide-scene", make("h2", {}, m ? `What suited ${m.name.toLowerCase()} markets like this one` : "Kind of market"), make("p", {className: "soft"}, m ? "Simple strategies in the same kind of market since 2017, after costs. The longer the bar, the surer the result. A map for research, not proof." : "Not enough data to say."), m ? playbook(m) : null,
+        make("p", {className: "sources"}, link("#sources", bad ? `${bad} of ${all.length} sources are out of date` : `All ${all.length} sources are up to date`), ` Updated ${clock(data.market.at)}.`))];
   }),
 
   checklist: () => wrap("Checklist", true, () => {
-    const f = view().frames.find((x) => x.id === horizon);
-    const pick = make("div", {className: "pick frames-pick", role: "group", ariaLabel: "Time frame"}, ...view().frames.map((x) => { const b = make("button", {type: "button", onclick: () => { horizon = x.id; render(); }}, x.name.replace("Next ", "")); b.setAttribute("aria-pressed", x.id === horizon); return b; }));
-    const more = [others(f, "watch", "Watching, not counted", "They pointed the right way in the past, but too weakly to trust."), others(f, "dropped", "Tested and dropped", "They pointed the wrong way, including some famous ones.")].filter(Boolean);
-    return [pick, make("section", {className: "answer"}, make("h1", {}, `${COIN[coin]}, ${f.name.toLowerCase()}: ${f.lean.toLowerCase()}`), beads(f, true), make("p", {}, tag(...TRUST[f.trust]), " ",
-        f.trust === "Not proven" ? "These ticks have not beaten a coin toss on years the rules had not seen. Use them as background." : "These ticks showed a small edge on years the rules had not seen."),
-        f.ends ? make("p", {className: "num"}, `This view stops leaning ${f.side} if price reaches ${usd(f.ends)}.`) : null),
-      make("div", {className: "two cases"}, caseCard(f, "long"), caseCard(f, "short")), more.length ? heading("Everything else we looked at") : null, more.length ? folds(more) : null,
-      heading("How our own calls are doing", "Every call is written down when it is made and scored when its time is up. Nothing is added afterwards."), ownRecord()];
+    const f = frameNow(), dropped = droppedChecks(f), turns = f.counted.map((id) => [id, f.checks[id]]).filter(([, c]) => c.flips);
+    return [make("div", {className: "headline"}, make("h1", {}, `${COIN[coin]}, ${f.name.toLowerCase()}: ${f.lean.toLowerCase()}`), horizons()),
+      scene("scales", "The pull", "wide-scene", galaxyPicture(f, "galaxies-large"), make("div", {className: "trust-line"}, tag(...TRUST[f.trust]), make("span", {}, f.trust === "Not proven" ? "Taken together, these checks have not beaten a coin toss on years they had not seen. Use them as background." : "Taken together, the checks that count showed a small edge on years they had not seen."),
+        f.ends ? make("span", {className: "num"}, `The view stops leaning ${f.side} if price reaches ${usd(f.ends)}.`) : null)),
+      turns.length ? scene("turns", "Turning points", "split flip tall", talk(make("h2", {}, "Where checks change their mind"), make("p", {className: "soft"}, "When price crosses one of these, that star changes sides.")), stage("turns", shaft, {levels: turns.map(([id, c]) => ({name: c.state === -1 ? data.market.guide[id].short : data.market.guide[id].long, price: c.flips, words: usd(c.flips)})), price: view().price, now: usd(view().price)}, `Price now ${usd(view().price)}. ${turns.length} checks change their mind at a known price.`, "shaft")) : null,
+      scene("cases", "Both sides", "", make("div", {className: "two cases"}, caseCard(f, "long"), caseCard(f, "short")), dropped ? folds([dropped]) : null),
+      scene("record", "Our record", "", heading("How our own calls are doing", "Every call is written down when it is made and scored when its time is up."), ownRecord())];
   }),
 
   trades: () => wrap("Trades", true, () => {
-    const t = view().trades, good = t.ideas.filter((i) => i.passes), rest = t.ideas.filter((i) => !i.passes);
-    return [make("section", {className: "answer"}, make("h1", {}, good.length ? `${good.length} ${COIN[coin]} ${good.length === 1 ? "trade passes" : "trades pass"} every rule` : `No ${COIN[coin]} trade passes every rule right now`),
-        make("p", {}, good.length ? "Open it to see the orders, the most it can lose, and why it passed." : `We priced ${t.ideas.length} standard trades with live Delta India prices. The rules say stand aside, and that is a decision too.`),
-        t.compare ? make("p", {className: "num"}, make("b", {}, "Options or the future? "), t.compare) : null,
-        make("p", {className: "careful"}, "Research by fixed rules, not advice. None of these trades has been backtested on Delta prices yet, and BinduFlux cannot place orders.")),
-      ...(good.length ? [heading("Passing now"), folds(good.map((i, k) => ideaRow(i, k === 0)))] : []),
-      rest.length ? heading(good.length ? "The others" : "Closest to passing", "Open one to see its orders and which rule it fails.") : null, rest.length ? folds(rest.slice(0, 4).map((i) => ideaRow(i, false))) : null,
-      rest.length > 4 ? heading("The rest of the menu") : null, rest.length > 4 ? folds(rest.slice(4).map((i) => ideaRow(i, false))) : null,
-      ...t.problems.map((p) => make("p", {className: "problem"}, `Not priced: ${p}.`)),
-      make("p", {className: "lead"}, "How the average is worked out: each trade is settled at 100 equally likely prices, taken from how far price really moved in the past and centred on today's price. When the 7-day view leans, we add only half of what such a lean was really worth before. We repeat that with the moves options expect and with the moves of recent weeks. Last, we take the option market's own prices as right: then an option trade costs its spread and fees, and only a tested lean can earn more. The worst answer counts.")];
+    const t = view().trades, list = [...t.ideas].sort((a, b) => b.passes - a.passes), good = list.filter((i) => i.passes), chosen = list.find((i) => keyOf(i) === picked) || list[0];
+    const own = ownMix(data.market.brain && data.market.brain.wildcard);
+    const head = make("section", {className: "answer"}, own ? make("p", {className: "kicker"}, "Known kinds of trades, held against fixed rules") : null, make(own ? "h2" : "h1", {}, good.length ? `${good.length} ${COIN[coin]} ${good.length === 1 ? "trade passes" : "trades pass"} every rule` : `No ${COIN[coin]} trade passes every rule right now`),
+      make("p", {}, good.length ? "Open it to see the orders, the most it can lose, and why it passed." : `${t.ideas.length} trades priced. The rules say stand aside, and that is a decision too.`),
+      buttons(more("How the average is worked out", "average", "How the average is worked out", () => [make("p", {}, "Each trade is settled at 100 equally likely prices, taken from how far price really moved in the past and centred on today's price. When the 7-day view leans, we add only half of what such a lean was really worth before. We repeat that with the moves options expect and with the moves of recent weeks. Last, we take the option market's own prices as right: then an option trade costs its spread and fees, and only a tested lean can earn more. The worst answer counts.")]),
+        t.compare ? more("Options or the future?", "compare", "Options or the future?", () => [make("p", {className: "num"}, t.compare)]) : ""));
+    const foot = [...t.problems.map((p) => make("p", {className: "problem"}, `Not priced: ${p}.`)), make("p", {className: "careful"}, "Research by fixed rules, not advice. None of these trades has been backtested on Delta prices yet, and BinduFlux cannot place orders.")];
+    if (!list.length) return [own, head, ...foot].filter(Boolean);
+    if (tight()) {
+      const deck = make("div", {className: "deck", tabIndex: 0, role: "group", ariaLabel: `${list.length} trades. Swipe sideways.`}, ...list.map((i) => tradeCard(i, false)));
+      deck.dataset.keep = "deck " + coin;
+      const dots = make("p", {className: "deck-at num", ariaHidden: "true"}, `1 of ${list.length}`), at = () => { dots.textContent = `${Math.min(list.length, Math.round(deck.scrollLeft / (deck.firstChild.offsetWidth + 14)) + 1)} of ${list.length}, swipe for more`; };
+      deck.addEventListener("scroll", at, {passive: true}); queueMicrotask(at);
+      return [own, head, deck, dots, ...foot].filter(Boolean);
+    }
+    const chance = (i) => i.race ? i.race.target : i.chance, choose = (key) => { picked = key; render(); };
+    const picks = make("div", {className: "names"}, ...list.map((i) => { const b = make("button", {type: "button", onclick: () => choose(keyOf(i))}, i.name, make("small", {}, i.expiry ? ist(i.expiry, {day: "numeric", month: "short"}) : "future")); b.setAttribute("aria-pressed", i === chosen); return b; }));
+    return [own, head, make("div", {className: "space"}, make("div", {className: "space-left"}, stage("planets", planets, {key: coin, chosen: keyOf(chosen), pick: choose, list: list.map((i) => ({key: keyOf(i), name: i.name, chance: chance(i), average: i.average, direction: i.direction, rules: i.checks.map((c) => c.ok === true)}))}, `${list.length} trades by how often they win and what they earn on average.`, "planets"),
+        make("p", {className: "soft fine"}, "Each planet stands at the worst of our views, and its tail runs to the best. The ring shows the rules it passes. Teal earns from a rise, orange from a fall."), picks), tradeCard(chosen, true)), ...foot].filter(Boolean);
   }),
 
   news: () => wrap("News", false, () => {
-    const m = data.market, names = ["All", ...[...new Set(m.news.map((n) => n.topic))].sort((a, b) => (a === "Other") - (b === "Other"))], shown = m.news.filter((n) => topic === "All" || n.topic === topic), first = every ? shown : shown.slice(0, 12);
+    const m = data.market, names = ["All", ...[...new Set(m.news.map((n) => n.topic))].sort((a, b) => (a === "Other") - (b === "Other"))], listed = m.news.filter((n) => topic === "All" || n.topic === topic), first = every ? listed : listed.slice(0, 8);
     const out = (href, words) => make("a", {href, target: "_blank", rel: "noopener noreferrer"}, words);
     const bigger = (n) => `Moves that day are usually ${Math.round(Math.abs(n) * 100)}% ${n < 0 ? "smaller" : "bigger"}`;
-    return [make("h1", {}, "What is coming, and what moves the market"),
-      heading("Next three weeks"), m.events.length ? rows(m.events.map((e) => row(e.name, `${when(e.at)}${e.size ? ". " + bigger(e.size) : ""}`, e.major ? tag("doing", e.at > m.at ? `Big one, in ${span(e.at - m.at)}` : "Just out") : make("span", {className: "soft num"}, e.at > m.at ? `in ${span(e.at - m.at)}` : "just out")))) : make("p", {className: "soft"}, "Nothing on the calendar."),
-      heading("The big picture", "Helps and hurts are for crypto, and come from our tests. Weakly means the check failed at least one rule, so it counts in no view."), rows(m.big.map(bigRow)),
-      heading("Headlines", "Sorted by topic. We do not score the mood of the news, because no such score has passed a test here yet."),
-      make("div", {className: "pick"}, ...names.map((n) => { const b = make("button", {type: "button", onclick: () => { topic = n; render(); }}, n === "All" ? n : `${n} (${m.news.filter((x) => x.topic === n).length})`); b.setAttribute("aria-pressed", n === topic); return b; })),
-      shown.length ? rows(first.map((n) => row(out(n.link, n.title), `${n.source}, ${clock(n.at)}`))) : make("p", {className: "soft"}, "No headlines under this topic."),
-      shown.length > first.length ? make("button", {type: "button", className: "plain all", onclick: () => { every = true; render(); }}, `Show all ${shown.length} headlines`) : null].filter(Boolean);
+    const event = (e) => row(e.name, `${when(e.at)}${e.size ? ". " + bigger(e.size) : ""}`, e.major ? tag("doing", e.at > m.at ? `Big one, in ${span(e.at - m.at)}` : "Just out") : make("span", {className: "soft num"}, e.at > m.at ? `in ${span(e.at - m.at)}` : "just out"));
+    const at = Math.min(date ?? Math.max(0, m.events.findIndex((e) => e.major && e.at > m.at)), m.events.length - 1);
+    return [scene("sky", "What is coming", "sky-scene", make("div", {className: "headline"}, make("h1", {}, "What is coming")), ...(m.events.length ? [stage("sky", sky, {list: m.events.slice(0, 12), lag: Date.now() / 1000 - data.market.at, chosen: at, pick: (k) => { date = k; render(); }}, `${m.events.length} events in the next three weeks. ${m.events.map((e) => `${e.name}, ${when(e.at)}`).join(". ")}.`, "sky"), rows([event(m.events[at])]),
+        buttons(more("All dates", "dates", "Next three weeks", () => [rows(m.events.map(event))]))] : [make("p", {className: "soft"}, "Nothing on the calendar.")])),
+      scene("big", "The big picture", "", heading("The big picture", "Helps and hurts are for crypto, and come from our tests. Weakly means the check failed at least one rule, so it counts in no view."), make("ul", {className: "tides"}, ...m.big.map(bigRow))),
+      scene("lines", "Headlines", "", heading("Headlines", "Sorted by topic. We do not score their mood, because no such score has passed a test here yet."), chooser("Topic", names.map((n) => [n, n === "All" ? n : `${n} (${m.news.filter((x) => x.topic === n).length})`]), topic, (n) => { topic = n; }),
+        listed.length ? rows(first.map((n) => row(out(n.link, n.title), `${n.source}, ${clock(n.at)}`))) : make("p", {className: "soft"}, "No headlines under this topic."),
+        listed.length > first.length ? make("button", {type: "button", className: "plain all", onclick: () => { every = true; render(); }}, `Show all ${listed.length} headlines`) : null)].filter(Boolean);
   }),
 
-  sources: () => wrap("Data sources", false, () => [make("h1", {}, "Where the numbers come from"), make("p", {className: "lead"}, "When a source goes quiet its last answer is kept for a while, then dropped. Checks that need it say “no data” and tick neither side."),
-    rows(allSources().map((h) => row(h.name, `${h.source}${h.age === null ? "" : h.age < 60 ? ", less than a minute ago" : `, ${span(h.age)} ago`}${h.error ? `. ${h.error}` : ""}`, h.ok ? tag("good", "Up to date") : tag("bad", "Out of date")))),
-    heading("Credits", "Free sources, used under their own terms for private research. Nothing here is passed on or sold."), rows(CREDITS.map(([name, link, note]) => row(make("a", {href: link, target: "_blank", rel: "noopener noreferrer"}, name), note))),
-    heading("Not covered yet"), rows([row("Money going in and out of Bitcoin funds (ETFs)", "We found no free source we are allowed to read and can depend on."), row("Forecast models and a written news summary", "Planned. A model joins only after it beats the simple checks above.")])]),
+  sources: () => wrap("Data sources", false, () => { const all = allSources(), good = all.filter((h) => h.ok).length;
+    return [make("h1", {}, "Where the numbers come from"), make("div", {className: "lamps", role: "img", ariaLabel: `${good} of ${all.length} sources are up to date`}, ...all.map((h) => make("i", {className: h.ok ? "on" : "", title: h.name}))), make("p", {className: "lead"}, `${good} of ${all.length} up to date. When a source goes quiet its last answer is kept for a while, then dropped. Checks that need it say “no data” and tick neither side.`),
+      rows(all.map((h) => row(h.name, `${h.source}${h.age === null ? "" : h.age < 60 ? ", less than a minute ago" : `, ${span(h.age)} ago`}${h.error ? `. ${h.error}` : ""}`, h.ok ? tag("good", "Up to date") : tag("bad", "Out of date")))),
+      heading("Credits", "Free sources, used under their own terms for private research. Nothing here is passed on or sold."), rows(CREDITS.map(([name, link, note]) => row(make("a", {href: link, target: "_blank", rel: "noopener noreferrer"}, name), note))),
+      heading("Not covered yet"), rows([row("Money going in and out of Bitcoin funds (ETFs)", "We found no free source we are allowed to read and can depend on."), row("Forecast models and a written news summary", "Planned. A model joins only after it beats the simple checks above.")])]; }),
 };
