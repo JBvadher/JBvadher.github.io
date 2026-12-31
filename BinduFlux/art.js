@@ -20,11 +20,12 @@ function smooth(points) {
 // ------------------------------------------------------------------ elephants: the price of every minute of the day, and each minute with elephant trades as one dot on the line
 const elephants = () => {
   const PLAY = 6, MINUTES = [1, 2, 5, 10, 15, 30, 60, 120, 180, 240, 360].map((m) => m * 60);   // seconds in which the day is told; steps of the time axis
-  let d = null, w = 0, h = 0, herd = [], line = [], among = [], known = new Set(), start = null, told = false, heart = null, beat = 0, box = {}, zoom = 1, end = null, look = null, chosen = null, drag = null, said = null, drawn = "", version = 0;
+  let d = null, w = 0, h = 0, herd = [], line = [], among = [], known = new Set(), start = null, told = false, heart = null, beat = 0, box = {}, zoom = 1, end = null, look = null, chosen = null, drag = null, grip = null, coast = 0, tapped = [0, 0], said = null, drawn = "", version = 0;
   const sheet = document.createElement("canvas"), ink = sheet.getContext("2d");   // what stands still is drawn once
   const X = (t) => box.x0 + (box.x1 - box.x0) * (t - look.a) / (look.b - look.a), Y = (p) => box.B - (box.B - box.T) * (p - look.low) / (look.top - look.low), T = (x) => look.a + (look.b - look.a) * (x - box.x0) / (box.x1 - box.x0);
   const id = (q) => q ? q.t : null, side = (q) => q.way > 0 ? "buy" : "sell";
   // the part of the day in sight, with its lowest and highest price
+  let level = () => null;
   const goal = () => {
     const all = d.to - d.from, wide = all / zoom, b = end === null ? d.to : clamp(end, d.from + wide, d.to), a = b - wide, seen = line.filter(([t, p]) => p !== null && t >= a && t <= b).map((p) => p[1]);
     const low = seen.length ? Math.min(...seen) : 0, top = seen.length ? Math.max(...seen) : 1, room = (top - low) * 0.09 || top * 0.001 || 1;
@@ -34,55 +35,175 @@ const elephants = () => {
     if (!d) return;
     version++; line = d.price.map((p, k) => [d.start + k * 60, p]);
     const last = line.findLast((p) => p[1] !== null), first = line.find((p) => p[1] !== null);
-    const level = (t) => { const k = Math.round((t - d.start) / 60); for (let far = 0; far < line.length; far++) for (const n of [k - far, k + far]) if (line[n] && line[n][1] !== null) return line[n][1]; return null; };
+    level = (t) => { const k = Math.round((t - d.start) / 60); for (let far = 0; far < line.length; far++) for (const n of [k - far, k + far]) if (line[n] && line[n][1] !== null) return line[n][1]; return null; };
     const most = Math.max(...d.minutes.map((m) => m[1] + m[2]), d.least * 5), full = (w < 620 ? 15 : 24) * (d.minutes.length > 100 ? 0.68 : 1);   // a crowded day gets smaller dots
     herd = d.minutes.map(([t, bought, sold, count, price, ...after]) => ({t, bought, sold, worth: bought + sold, way: bought >= sold ? 1 : -1, count, price, after, at: price ?? level(t), r: Math.max(2.6, full * Math.sqrt((bought + sold) / most)), each: (d.orders || []).filter((o) => o[0] >= t && o[0] < t + 60)})).filter((q) => q.at !== null);
     herd.sort((a, b) => b.r - a.r);   // small dots lie on top of large ones
     heart = first ? last : null;
     if (!herd.some((q) => id(q) === chosen)) chosen = id(herd[0]) || null;
-    if (w) box = {tight: w < 620, x0: 6, x1: w - (w < 620 ? 56 : 78), T: 30, B: h - (w < 620 ? 82 : 100), lane: w < 620 ? 24 : 32};
+    if (w) { const tight = w < 620, strip = tight ? 24 : 28, room = d.pressure ? tight ? 46 : 110 : 0; box = {tight, strip, room, x0: 6, edge: w - (tight ? 13 : 2), x1: w - (tight ? 66 : 78) - (room ? room + 14 : 0), T: 30, B: h - (tight ? 82 : 100) - strip - 10, lane: tight ? 24 : 32}; }
   };
+  // What someone's hand does. The part in sight follows the hand at once; only the price scale glides after it.
+  const all = () => d.to - d.from, sight = () => all() / zoom, along = (t) => box.x0 + (box.x1 - box.x0) * (t - d.from) / all();   // the last one: a place on the strip of the whole day
+  const settle = (e) => { told = true; end = zoom <= 1.001 || e >= d.to - 30 ? null : Math.max(e, d.from + sight()); if (look) { const g = goal(); look.a = g.a; look.b = g.b; } };
+  const around = (x, k) => { if (!look) return; const t = T(x), part = clamp((x - box.x0) / (box.x1 - box.x0)); zoom = clamp(zoom * k, 1, Math.max(1, all() / 900)); settle(t + (1 - part) * sight()); };
   const near = (x, y) => { let best = null, far = 1e9; for (const q of herd) { const a = Math.hypot(X(q.t) - x, Y(q.at) - y); if (a < far && a < q.r + 12) { far = a; best = q; } } return best; };
   // every dot that touches this one on the screen, in the order of time: under a crowd of dots none may be lost
   const crowd = (q) => q && look ? herd.filter((o) => o === q || Math.hypot(X(o.t) - X(q.t), Y(o.at) - Y(q.at)) < o.r + q.r).sort((a, b) => a.t - b.t) : [];
   const tell = (q) => { among = crowd(q); const now = `${id(q)} ${among.map(id)}`; if (now !== said) { said = now; d.tell(q, among); } };
+  // The quiet layer behind the line: blocks, gaps, the day's volume, levels and forced closings, each only while its button is on.
+  let layers = new Set(), marked = null, marks = [], retell = false;
+  const lie = (z) => z.low !== undefined ? [Y(z.high), Y(z.low)] : [Y(z.price), Y(z.price)];
+  const behind = (c, until) => {
+    const z = d.zones, {x0, x1, T: top, B, tight} = box, high = top - 12, low = B + 8, on = (name) => layers.has(name);
+    marks = [];
+    const mark = (what, l, r, a, b) => { if (b >= high && a <= low && r > l) marks.push({what, l, r, a, b}); }, lit = (what) => marked === what.id;
+    if (on("sessions") && d.sessions) for (const [from, to, who] of d.sessions.bands) {   // a name tag above the chart and a breath of light below it; the overlap is the bright one
+      const l = Math.max(x0, X(from)), r = Math.min(x1, X(Math.min(to, until))), what = {id: `session ${from}`, kind: "session", who, from, to}, both = who === "both", k = lit(what) ? 1.6 : 1;
+      if (r - l < 2) continue;
+      const light = c.createLinearGradient(0, 18, 0, h - box.strip - 24); light.addColorStop(0, Ink.ice + (both ? "2B" : "0D")); light.addColorStop(1, Ink.ice + (both ? "0B" : "03"));
+      c.fillStyle = light; c.fillRect(l, 18, r - l, h - box.strip - 42);
+      if (both) for (const [x, inside] of [[X(from), X(from) >= x0], [X(to), X(to) <= x1 && to <= until]]) if (inside) stroke(c, [[x, 18], [x, h - box.strip - 24]], Ink.ice, 1, 0.3);
+      c.globalAlpha = Math.min(1, (both ? 0.34 : 0.09) * k); c.fillStyle = Ink.ice; c.beginPath(); c.roundRect(l + 1, 2, r - l - 2, 15, 4); c.fill(); c.globalAlpha = 1;
+      c.font = `650 11px "Mona Sans", system-ui, sans-serif`;
+      const name = {both: ["London + New York", "LDN + NY", "Both"], london: ["London", "LDN"], new_york: ["New York", "NY"]}[who].find((n) => c.measureText(n).width < r - l - 8);
+      if (name) words(c, name, (l + r) / 2, 10, {align: "center", size: 11, bold: 650, colour: Ink.ice, alpha: both ? 1 : 0.62});
+      mark(what, l, r, 0, 19);
+    }
+    if (!z) return;
+    const v = z.volume;
+    if (on("volume") && v) {   // a soft hill of money at the left: long where much was traded
+      const most = Math.max(...v.bins), far = (x1 - x0) * (tight ? 0.2 : 0.17), at = v.bins.map((b, k) => [x0 + far * b / most, Y(v.low + (k + 0.5) * v.step)]);
+      const shade = c.createLinearGradient(x0, 0, x0 + far, 0); shade.addColorStop(0, Ink.ice + "26"); shade.addColorStop(1, Ink.ice + "0A");
+      c.save(); c.beginPath(); c.rect(x0, high, far + 40, low - high); c.clip();
+      const edge = () => { c.lineTo(...at[0]); for (let k = 1; k < at.length; k++) { const [x, y] = at[k - 1], [p, q] = at[k]; c.quadraticCurveTo(x, y, (x + p) / 2, (y + q) / 2); } c.lineTo(...at.at(-1)); };
+      c.beginPath(); c.moveTo(x0, at[0][1]); edge(); c.lineTo(x0, at.at(-1)[1]); c.closePath(); c.fillStyle = shade; c.fill();
+      c.beginPath(); c.moveTo(...at[0]); edge(); c.strokeStyle = Ink.ice; c.globalAlpha = 0.28; c.lineWidth = 1; c.stroke(); c.globalAlpha = 1; c.restore();
+      for (const [name, list] of [["busy", v.busy], ["thin", v.thin]]) for (const [price, away] of list) {
+        const y = Y(price), what = {id: `${name} ${price}`, kind: name, price, away}, long = far * (v.bins[Math.floor((price - v.low) / v.step)] || 0) / most;
+        if (y < high || y > low) continue;
+        stroke(c, [[x0, y], [x0 + long, y]], Ink.ice, lit(what) ? 3 : 1.5, lit(what) ? 0.9 : name === "busy" ? 0.55 : 0.3);
+        if (lit(what)) { c.setLineDash([2, 7]); stroke(c, [[x0 + long, y], [x1, y]], Ink.ice, 1, 0.5); c.setLineDash([]); }
+        mark(what, x0, x0 + Math.max(long, 40), y - 9, y + 9);
+      }
+    }
+    for (const q of z.zones) {
+      if (!on(q.kind === "gap" ? "gaps" : "blocks")) continue;
+      const l = Math.max(x0, X(q.from)), [a, b] = lie(q), colour = Ink[q.side === "buy" ? "long" : "short"], what = {...q, id: `${q.kind} ${q.side} ${q.from}`}, t = Math.max(a, high), u = Math.min(b, low), k = lit(what) ? 2 : 1;
+      if (u <= t || l >= x1 || q.from > until) continue;
+      const deep = Math.max(2, u - t), shade = c.createLinearGradient(l, 0, x1, 0), [weak, firm] = q.kind === "gap" ? [0.03, 0.1] : [0.06, 0.2];
+      shade.addColorStop(0, colour + Math.round(255 * weak * k).toString(16).padStart(2, "0")); shade.addColorStop(1, colour + Math.round(255 * firm * k).toString(16).padStart(2, "0"));
+      c.fillStyle = shade; c.fillRect(l, t, x1 - l, deep);
+      if (q.kind === "order") { if (l > x0) stroke(c, [[l, t], [l, t + deep]], colour, 2.5, 0.8); }
+      else { c.setLineDash(q.kind === "gap" ? [1, 5] : [7, 5]); for (const [y, inside] of [[a, a >= high], [b, b <= low]]) if (inside) stroke(c, [[l, y], [x1, y]], colour, 1, 0.55); c.setLineDash([]); }
+      mark(what, l, x1, t - 2, t + deep + 2);
+    }
+    if (on("levels")) for (const q of z.levels) {
+      const y = Y(q.price), what = {...q, kind: "level", id: `level ${q.id}`, name: q.id};
+      if (y < high || y > low) continue;
+      c.setLineDash([1, 6]); stroke(c, [[Math.max(x0, X(q.from)), y], [x1, y]], Ink.ice, lit(what) ? 2.5 : 1.4, lit(what) ? 0.95 : 0.5); c.setLineDash([]);
+      mark(what, x0, x1, y - 6, y + 6);
+    }
+    if (on("forced")) for (const [t, longs, shorts] of d.forced || []) {
+      const p = level(t), x = X(t), y = Y(p), r = clamp(3 + 5 * Math.sqrt((longs + shorts) / (d.least * 2)), 4, 10), what = {id: `forced ${t}`, kind: "forced", t, longs, shorts};
+      if (t > until || p === null || x < x0 - 9 || x > x1 + 9) continue;
+      const dy = longs >= shorts ? 1 : -1, m = y + dy * (r + 12);   // longs closed by force: below the line; shorts: above
+      stroke(c, [[x, m - r], [x + r, m], [x, m + r], [x - r, m], [x, m - r]], Ink.ice, lit(what) ? 2.5 : 1.4, 0.9); stroke(c, [[x, y + dy * 3], [x, m - dy * r]], Ink.ice, 1, 0.4);
+      mark(what, x - r - 4, x + r + 4, m - r - 4, m + r + 4);
+    }
+  };
+  // Their names, small, where nothing else is written. What has no room stays unnamed until it is touched.
+  const names = (c) => {
+    const {x0, x1, T: top, B, tight} = box, size = 11.5, taken = [];
+    if (heart) taken.push([X(heart[0]) - 26, Y(heart[1]) - 14, 60, 28]);
+    for (const [a, b] of d.missed) { const l = Math.max(x0, X(a)), r = Math.min(x1, X(b)); if (r - l > 64) taken.push([(l + r) / 2 - 32, top - 8, 64, 16]); }   // "not heard" stands there
+    const put = (text, x, y, right) => {
+      if (layers.has("sessions") && d.sessions && y > 4) y = Math.max(y, 27);   // the top belongs to the name tags of the cities
+      c.font = `650 ${size}px "Mona Sans", system-ui, sans-serif`;
+      const wide = c.measureText(text).width, l = right ? x - wide : x;
+      if (l < x0 || l + wide > x1 || y < top - 14 || y > B + 8 || taken.some(([a, b, w, h]) => l < a + w + 6 && a < l + wide + 6 && y - 8 < b + h && b < y + 8)) return;
+      taken.push([l, y - 8, wide, 16]);
+      words(c, text, l, y, {size, bold: 650, colour: Ink.ice, alpha: 0.8, halo: true});
+    };
+    for (const {what: q, l, r, a, b} of [...marks].sort((p, q) => (marked === q.what.id) - (marked === p.what.id))) {
+      if (q.kind === "forced" || q.kind === "session" || (tight && q.kind === "gap" && marked !== q.id)) continue;
+      const text = d.name(q, tight);
+      if (q.side) put(text, l + 8, b - a > 20 ? a + 12 : a - 7); else if (q.kind === "level") put(text, x1 - 6, a - 2, true); else put(text, r + 6, (a + b) / 2);
+    }
+    // the nearest block outside of what is in sight: one line at the edge says where it waits
+    if (layers.has("blocks") && d.zones) for (const over of [true, false]) {
+      const out = d.zones.zones.filter((q) => q.kind !== "gap" && (over ? Y(q.low) < top - 12 : Y(q.high) > B + 8)).sort((p, q) => Math.abs(p.away) - Math.abs(q.away))[0];
+      if (out) put(`${over ? "\u2191" : "\u2193"} ${d.name(out, tight)} ${d.show(over ? out.low : out.high)}`, x0 + (x1 - x0) * 0.2 + 6, over ? top - 6 : B + 2);
+    }
+  };
+  const under = (x, y) => box && y < box.B + 10 ? marks.filter((m) => x >= m.l && x <= m.r && y >= m.a && y <= m.b).sort((p, q) => (p.b - p.a) * (p.r - p.l) - (q.b - q.a) * (q.r - q.l))[0]?.what : undefined;
   const step = (range, want) => { const raw = range / want, ten = 10 ** Math.floor(Math.log10(raw)); return [1, 2, 2.5, 5, 10].map((n) => n * ten).find((n) => n >= raw); };
   return {
     set(next) {
-      if (!d || d.key !== next.key) { known = new Set(); start = look = end = chosen = null; told = false; zoom = 1; }
-      d = next; plan(); said = null; tell(herd.find((q) => id(q) === chosen) || null);
+      if (!d || d.key !== next.key) { marked = null; d?.tellZone?.(null); known = new Set(); start = look = end = chosen = null; told = false; zoom = 1; }
+      d = next; plan(); said = null; retell = marked !== null; tell(herd.find((q) => id(q) === chosen) || null);
     },
     size(a, b) { [w, h] = [a, b]; plan(); },
     get heart() { return heart && look && w ? [clamp(X(heart[0]), 0, w), Y(heart[1])] : null; },
     get herd() { return herd.map((q) => ({t: q.t, bought: q.bought, sold: q.sold, worth: q.worth, r: q.r, x: X(q.t), y: Y(q.at)})); },
     get spots() { return line.filter((p) => p[1] !== null).map(([t, p]) => [t, X(t), Y(p)]); },   // the line itself, for the tests
     again() { start = end = null; told = false; zoom = 1; known = new Set(); },
-    closer(k) { const g = goal(), q = herd.find((o) => id(o) === chosen), most = (d.to - d.from) / 1800, middle = zoom === 1 && k > 1 && q ? q.t : (g.a + g.b) / 2; zoom = clamp(zoom * k, 1, Math.max(1, most)); end = zoom === 1 ? null : middle + (d.to - d.from) / zoom / 2; told = true; },
-    press(x) { if (zoom > 1 && look) drag = {x, end: look.b}; },
-    release() { drag = null; },
-    move(x) { if (drag) { end = clamp(drag.end - (x - drag.x) * (look.b - look.a) / (box.x1 - box.x0), d.from + (d.to - d.from) / zoom, d.to); look = goal(); } },
+    get part() { return {from: goal().a, to: goal().b, zoom}; },
+    around,
+    span(seconds) { zoom = clamp(all() / seconds, 1, Math.max(1, all() / 900)); if (zoom <= 1.001) end = null; told = true; coast = 0; },
+    pinch([ax, ay], [bx, by]) {
+      const far = Math.max(20, Math.hypot(ax - bx, ay - by)), x = (ax + bx) / 2;
+      if (!look) return;
+      grip ??= {far, zoom, t: T(x)}; coast = 0;
+      zoom = clamp(grip.zoom * far / grip.far, 1, Math.max(1, all() / 900));
+      settle(grip.t + (1 - (x - box.x0) / (box.x1 - box.x0)) * sight());
+    },
+    wheel(x, dx, dy, zooming) { coast = 0; if (zooming) { around(x, Math.exp(-dy * 0.01)); return true; } if (Math.abs(dx) <= Math.abs(dy)) return false; if (zoom > 1) settle((end ?? d.to) + dx * sight() / (box.x1 - box.x0)); return true; },
+    key(name) {
+      const move = {ArrowLeft: -0.25, ArrowRight: 0.25}[name];
+      if (move && zoom > 1) { settle((end ?? d.to) + move * sight()); return true; }
+      if (name === "+" || name === "=" || name === "-") { this.closer(name === "-" ? 0.5 : 2); return true; }
+      if (name === "0") { this.span(all()); return true; }
+      return false;
+    },
+    closer(k) { const g = goal(), q = herd.find((o) => id(o) === chosen), most = (d.to - d.from) / 900, middle = zoom === 1 && k > 1 && q ? q.t : (g.a + g.b) / 2; zoom = clamp(zoom * k, 1, Math.max(1, most)); end = zoom === 1 ? null : middle + (d.to - d.from) / zoom / 2; told = true; },
+    press(x, y) { grip = null; coast = 0; if (zoom > 1 && look) drag = {x, end: look.b, strip: y > h - box.strip - 8, last: x, at: performance.now(), pace: 0}; if (drag?.strip) this.move(x); },
+    release(stop) { if (drag && !stop && !drag.strip && performance.now() - drag.at < 80 && Math.abs(drag.pace) > 0.08) coast = drag.pace; drag = grip = null; },
+    move(x) {
+      if (!drag) return;
+      const now = performance.now(), px = (box.x1 - box.x0);
+      if (drag.strip) return settle(d.from + all() * (x - box.x0) / px + sight() / 2);
+      drag.pace = mix(drag.pace, (x - drag.last) / Math.max(1, now - drag.at), 0.5); drag.last = x; drag.at = now;
+      settle(drag.end - (x - drag.x) * sight() / px);
+    },
     choose(t) { const q = herd.find((o) => o.t === t); if (q) { chosen = t; told = true; tell(q); } },
     leave() { tell(herd.find((q) => id(q) === chosen) || null); },
-    tap(x, y) { const q = near(x, y); if (q) { chosen = id(q); tell(q); } },
+    tap(x, y) { const now = performance.now(), twice = now - tapped[0] < 320 && Math.abs(x - tapped[1]) < 30; tapped = [twice ? 0 : now, x]; if (twice) return around(x, 2.2); const q = near(x, y), z = under(x, y); if (q && (z?.kind !== "forced" || Math.hypot(X(q.t) - x, Y(q.at) - y) < q.r)) { chosen = id(q); marked = null; d.tellZone(null); tell(q); return; } marked = z && z.id !== marked ? z.id : null; d.tellZone(marked ? z : null); },
+    layers(names) { if ([...layers].join() === names.join()) return; layers = new Set(names); retell = marked !== null; },
+    get marks() { return marks; },
     frame(s) {
       if (!d || !w) return;
-      const {x0, x1, B, lane, tight} = box, want = goal();
+      const {x0, x1, B, lane, tight, strip, room} = box, foot = h - strip - 10;
+      if (coast) { settle((end ?? d.to) - coast * s.dt * 1000 * sight() / (x1 - x0)); coast *= Math.exp(-4 * s.dt); if (s.still || Math.abs(coast) < 0.015 || end === null || end <= d.from + sight() + 1) coast = 0; }
+      const want = goal();
       look = look && !s.still ? {a: toward(look.a, want.a, 9, s), b: toward(look.b, want.b, 9, s), low: toward(look.low, want.low, 9, s), top: toward(look.top, want.top, 9, s)} : want;
       start ??= s.t; beat *= 0.95;
       const run = s.still || told ? 1 : clamp((s.t - start) / PLAY), until = mix(d.from, d.to, run); if (run >= 1) told = true;
       const over = s.p.on && !drag ? near(s.p.x, s.p.y) : null, pick = over || herd.find((q) => id(q) === chosen), base = B + 14 + lane;
       if (s.p.on) tell(pick || null);
       for (const q of herd) if (q.t <= until && !known.has(id(q))) { known.add(id(q)); if (!s.still) { q.born = s.t; beat = 1; } }
-      const age = (q) => q.born === undefined || s.still ? 1 : clamp((s.t - q.born) / 0.6), quiet = run >= 1 && Math.abs(look.a - want.a) + Math.abs(look.b - want.b) < 1 && herd.every((q) => age(q) >= 1);
-      const newest = heart ? Y(heart[1]) : -99, state = [look.a, look.b, look.low, look.top, id(pick), version, w, h, sharp, Boolean(document.fonts?.check('14px "Mona Sans"'))].join();
+      const age = (q) => q.born === undefined || s.still ? 1 : clamp((s.t - q.born) / 0.6), quiet = run >= 1 && Math.abs(look.a - want.a) + Math.abs(look.b - want.b) < 1 && Math.abs(look.low - want.low) + Math.abs(look.top - want.top) < (want.top - want.low) * 0.002 && herd.every((q) => age(q) >= 1);
+      const newest = heart ? Y(heart[1]) : -99, state = [look.a, look.b, look.low, look.top, id(pick), [...layers].join(), marked, version, w, h, sharp, Boolean(document.fonts?.check('14px "Mona Sans"'))].join();
       const paint = (c) => {
       // prices at the right, times below
       const gap = step(look.top - look.low, tight ? 4 : 5);
-      for (let p = Math.ceil(look.low / gap) * gap; p < look.top; p += gap) { stroke(c, [[x0, Y(p)], [x1, Y(p)]], Ink.muted, 1, 0.13); if (Math.abs(Y(p) - newest) > 17) words(c, d.show(p), w - 2, Y(p), {align: "right", size: 12}); }
+      for (let p = Math.ceil(look.low / gap) * gap; p < look.top; p += gap) { stroke(c, [[x0, Y(p)], [x1, Y(p)]], Ink.muted, 1, 0.13); if (Math.abs(Y(p) - newest) > 17) words(c, d.show(p), box.edge, Y(p), {align: "right", size: 12}); }
       const wide = MINUTES.find((n) => (look.b - look.a) / n <= (tight ? 4.6 : 10)) || 21600;
-      for (let t = Math.ceil((look.a + 19800) / wide) * wide - 19800; t <= look.b; t += wide) { const x = X(t); stroke(c, [[x, box.T - 10], [x, base + lane]], Ink.muted, 1, 0.13); if (x > 26 && x < x1 - 14) words(c, d.time(t, wide < 3600), x, h - 9, {align: "center", size: 12}); }
-      c.save(); c.beginPath(); c.rect(0, 0, x1 + 24, h); c.clip();
+      for (let t = Math.ceil((look.a + 19800) / wide) * wide - 19800; t <= look.b; t += wide) { const x = X(t); stroke(c, [[x, box.T - 10], [x, base + lane]], Ink.muted, 1, 0.13); if (x > 26 && x < x1 - 14) words(c, d.time(t, wide < 3600), x, foot - 7, {align: "center", size: 12}); }
+      c.save(); c.beginPath(); c.rect(0, 0, x1 + 8, h); c.clip();
       for (const [a, b] of d.missed) { const l = Math.max(x0, X(a)), r = Math.min(x1, Math.max(l + 1, X(b))); if (r <= l) continue; c.globalAlpha = 0.6; c.fillStyle = Ink.panel; c.fillRect(l, box.T - 10, r - l, base + lane - box.T + 10); c.globalAlpha = 1; if (r - l > 64) words(c, "not heard", (l + r) / 2, box.T, {align: "center", size: 12}); }
+      behind(c, until);
+      if (retell) { retell = false; const m = marks.find((o) => o.what.id === marked); if (!m) marked = null; d.tellZone(m ? m.what : null); }   // new numbers came: the open explanation goes on with them
       // the price of every minute; a minute without a price stays a gap
       const path = (wide, alpha) => { let part = []; for (const q of [...inside, [0, null]]) { if (q[1] !== null) part.push([X(q[0]), Y(q[1])]); else { if (part.length > 1) stroke(c, part, Ink.ice, wide, alpha); part = []; } } };
       const thin = run < 1 && line.length > 600 ? 5 : 1, inside = line.filter(([t, p], k) => (k % thin === 0 || p === null) && t >= look.a - 120 && t <= Math.min(look.b + 120, until));   // while the day is told, every fifth minute is enough
@@ -111,12 +232,33 @@ const elephants = () => {
         else if (q.r > 8) { const a = q.r * 0.38, up = q.way; c.fillStyle = Ink.ice; c.globalAlpha = k; c.beginPath(); c.moveTo(x, y - a * up); c.lineTo(x + a, y + a * 0.75 * up); c.lineTo(x - a, y + a * 0.75 * up); c.fill(); c.globalAlpha = 1; }
       }
       if (run >= 1) path(1, 0.7);   // once more, thin, so that a crowd of dots can't hide the line
+      if (run >= 1) names(c);
       c.restore();
+      // beside the line: the money of the whole day at the price where it was traded. Bright: trades that price has gone against since
+      if (d.pressure && run >= 1) {
+        const {step: tall, levels, price} = d.pressure, most = Math.max(...levels.map((l) => l[1] + l[2]), 1), from = x1 + 14;
+        c.save(); c.beginPath(); c.rect(from, box.T - 12, room + 2, B - box.T + 20); c.clip();
+        for (const [low, bought, sold] of levels) {
+          const top = Y(low + tall) + 1, deep = Math.max(2, Y(low) - top - 1);
+          let x = from;
+          for (const [worth, ink, behind] of [[bought, Ink.buy, low + tall / 2 > price], [sold, Ink.sell, low + tall / 2 < price]]) { const long = room * worth / most; c.globalAlpha = behind ? 0.85 : 0.3; c.fillStyle = ink; c.fillRect(x, top, Math.max(0, long - 1), deep); x += long; }
+        }
+        c.restore(); c.globalAlpha = 1;
+        c.setLineDash([2, 6]); stroke(c, [[x0, Y(price)], [from + room, Y(price)]], Ink.gold, 1.5, 0.75); c.setLineDash([]);
+      }
       if (pick && pick.t <= until && X(pick.t) >= x0 && X(pick.t) <= x1) {
         const x = X(pick.t), y = Y(pick.at), name = `${pick.count > 1 ? `${pick.count} trades` : d.money(pick.worth)}  ${d.time(pick.t, true)}`, up = y - pick.r - 18 > 10;
         ring(c, x, y, pick.r + 4, Ink.ice, 2); words(c, name, clamp(x, 62, x1 - 56), up ? y - pick.r - 16 : y + pick.r + 18, {align: "center", size: 13, bold: 700, colour: Ink.ice, halo: true});
       }
-      if (heart && run >= 1) words(c, d.show(heart[1]), w - 2, newest, {align: "right", size: tight ? 12 : 14, bold: 700, colour: Ink.gold, halo: true});
+      if (heart && run >= 1) words(c, d.show(heart[1]), box.edge, newest, {align: "right", size: tight ? 12 : 14, bold: 700, colour: Ink.gold, halo: true});
+      // the whole day once more, small: the frame is the part in sight and can be pushed along
+      const ys = line.filter((p) => p[1] !== null).map((p) => p[1]), low = Math.min(...ys), high = Math.max(...ys), t0 = h - strip - 2, flat = (p) => t0 + strip - 4 - (strip - 8) * (p - low) / (high - low || 1);
+      c.globalAlpha = 0.55; c.fillStyle = Ink.panel; c.beginPath(); c.roundRect(x0, t0, x1 - x0, strip, 7); c.fill(); c.globalAlpha = 1;
+      for (const q of herd) { const x = along(q.t); c.globalAlpha = 0.5; c.fillStyle = Ink[side(q)]; c.fillRect(x - 0.75, t0 + 3, 1.5, strip - 6); } c.globalAlpha = 1;
+      let part = []; for (const [t, p] of [...line.filter((_, k) => k % 6 === 0), [0, null]]) { if (p !== null) part.push([along(t), flat(p)]); else { if (part.length > 1) stroke(c, part, Ink.ice, 1.2, 0.75); part = []; } }
+      const l = along(look.a), r = Math.max(l + 10, along(look.b));
+      if (zoom > 1.001) { c.globalAlpha = 0.6; c.fillStyle = Ink.slate; c.fillRect(x0, t0, Math.max(0, l - x0), strip); c.fillRect(r, t0, Math.max(0, x1 - r), strip); c.globalAlpha = 1; }
+      c.strokeStyle = Ink.ice; c.lineWidth = 2; c.globalAlpha = zoom > 1.001 ? 1 : 0.35; c.beginPath(); c.roundRect(clamp(l, x0, x1 - 10), t0, Math.min(r, x1) - clamp(l, x0, x1 - 10), strip, 7); c.stroke(); c.globalAlpha = 1;
       };
       const c = s.c;
       if (!quiet) { drawn = ""; paint(c); }
@@ -126,7 +268,7 @@ const elephants = () => {
       }
       if (!s.still) for (const q of herd) if (d.to - q.t < 900 && q.t <= until && X(q.t) <= x1 + 1) { const wave = (s.t * 0.5 + q.t % 7 / 7) % 1; ring(c, X(q.t), Y(q.at), q.r * (1 + wave), Ink[side(q)], 1.5, 0.7 * (1 - wave)); }   // the newest quarter of an hour still rings
       if (heart && run >= 1 && heart[0] <= look.b + 60) bindu(c, X(heart[0]), newest, 4.5, s, beat);
-      if (s.p.on && !drag && !over && s.p.x < x1) { const p = line.reduce((a, b) => b[1] !== null && (!a || Math.abs(X(b[0]) - s.p.x) < Math.abs(X(a[0]) - s.p.x)) ? b : a, null); if (p) disc(c, X(p[0]), Y(p[1]), 4, Ink.ice); }
+      if (s.p.on && !drag && !over && s.p.x < x1 && s.p.y < B + 10) { const p = line.reduce((a, b) => b[1] !== null && (!a || Math.abs(X(b[0]) - s.p.x) < Math.abs(X(a[0]) - s.p.x)) ? b : a, null); if (p) disc(c, X(p[0]), Y(p[1]), 4, Ink.ice); }
       if (quiet) { look = want; if (!s.p.on) tell(herd.find((q) => id(q) === chosen) || null); }   // after a zoom fewer dots touch
     },
   };
@@ -143,9 +285,9 @@ const currents = () => {
       d.forEach((t, k) => {
         const way = t.now === "Up" ? -1 : t.now === "Down" ? 1 : 0, colour = way < 0 ? Ink.long : way > 0 ? Ink.short : Ink.muted, x0 = k * w, pace = 0.5 / (1 + k * 0.55);   // the longer the chart, the slower its current
         if (!t.now) { c.setLineDash([3, 6]); stroke(c, [[x0 + 14, s.h / 2], [x0 + w - 14, s.h / 2]], Ink.muted, 1.5, 0.5); c.setLineDash([]); return; }
-        for (const q of lanes[k]) {
+        for (const q of w < 110 ? lanes[k].slice(0, 7) : lanes[k]) {
           if (!s.still) q.u = (q.u + s.dt * pace * q.v) % 1;
-          const show = Math.sin(Math.PI * q.u), long = (way ? 0.26 : 0.16) * (0.7 + q.v * 0.4);
+          const show = Math.sin(Math.PI * q.u), long = (way ? 0.42 : 0.16) * (0.7 + q.v * 0.4);
           c.strokeStyle = colour; c.lineWidth = 2; c.globalAlpha = show * 0.85; c.beginPath();
           if (way) { const x = x0 + 10 + q.x * (w - 20), y = way < 0 ? mix(s.h * 1.05, -s.h * 0.05, q.u) : mix(-s.h * 0.05, s.h * 1.05, q.u), tail = y - way * s.h * long;
             c.moveTo(x, tail); c.lineTo(x, y); c.moveTo(x - 4, y - way * 5); c.lineTo(x, y); c.lineTo(x + 4, y - way * 5); }
@@ -584,9 +726,40 @@ const pipes = () => {
     frame(s) { const c = s.c, gap = s.h / d.length, X = s.w - 26; d.forEach((f, k) => { const y = gap * (k + 0.5), line = (u) => [mix(6, X, u), mix(y, s.h / 2, glide(u * 1.25 - 0.25))]; stroke(c, Array.from({length: 30}, (_, i) => line(i / 29)), f.working ? Ink.teal : Ink.loss, 3, 0.45); words(c, f.name, 8, y - 14, {colour: Ink.ice, bold: 600}); if (f.working) for (let i = 0; i < 12; i++) { const u = ((s.still ? 0 : s.t * 0.22) + i / 12 + k * 0.03) % 1; disc(c, ...line(u), 2.4, Ink.ice, Math.sin(Math.PI * u)); } }); bindu(c, X, s.h / 2, 9, s); } };
 };
 
-// The mark of BinduFlux drawing itself: points on a wave that gather into the golden one.
-const emblem = () => ({
-  set() {}, get heart() { return null; },
-  frame(s) { const c = s.c, R = Math.min(s.w, s.h) * 0.42, cx = s.w / 2, cy = s.h / 2, k = s.still ? 1 : land(s.t / 1.8); ring(c, cx, cy, R, Ink.teal, 4, 1, -Math.PI / 2, -Math.PI / 2 + TAU * k);
-    for (let i = 0; i < 9; i++) { const u = i / 8, x = cx + mix(-0.84, 0.42, u) * R, wave = Math.sin(u * 5 + 2.9 - (s.still ? 0 : s.t * 0.9)) * 0.3 * (1 - u * 0.75); i === 8 ? bindu(c, x + R * 0.12, cy - R * 0.3 + wave * R, R * 0.12, s) : disc(c, x, cy + (0.3 - u * 0.55) * R * u + wave * R, R * (0.035 + u * 0.03), Ink.ice, k); } },
-});
+// The mark of BinduFlux. Two currents gather from far outside, draw the mark by streaming along it, and light the golden point they end at.
+// The path is the one of scripts/draw_logo.py; the finished shapes are the mark's own, from the page.
+const emblem = () => {
+  const START = -143 * Math.PI / 180, TURN = 258 * Math.PI / 180, roll = dice(11), LIT = 1.05;
+  const dust = Array.from({length: 300}, () => ({arm: roll() < 0.5 ? 0 : 1, u: roll(), v: 0.75 + roll() * 0.5, off: (roll() - 0.5) * 2, r: 0.5 + roll() * 0.9}));
+  const place = (u) => {   // before the mark begins a current comes from outside, after its end it falls into the point
+    const fall = clamp((u - 0.34) / 0.66), r = u < 0 ? 47 * (1 - u * 1.9) : u > 1 ? 20.5 * (1 - (u - 1) / 0.25) : 47 - 26.5 * fall * fall * (3 - 2 * fall), a = START + TURN * u;
+    return [r * Math.cos(a), r * Math.sin(a), u > 0 && u < 1 ? 14 * Math.sin(Math.PI * u ** 0.78) ** 0.85 : 0];
+  };
+  let shapes = null;
+  return {
+    set() {}, get heart() { return null; },
+    frame(s) {
+      const c = s.c, k = Math.min(s.w, s.h) / 150, grown = s.still ? 1 : glide(s.t / 1.1), lit = s.still ? 1 : land((s.t - LIT + 0.25) / 0.5);
+      shapes ??= [...document.querySelectorAll("#mark path")].map((p) => new Path2D(p.getAttribute("d")));
+      c.save(); c.translate(s.w / 2, s.h / 2); c.scale(k, k);
+      if (s.p.on && !s.still) c.transform(1, s.p.x / s.w * 0.16 - 0.08, 0.08 - s.p.y / s.h * 0.16, 1, 0, 0);   // it leans towards the pointer
+      c.rotate(s.still ? 0 : (1 - land(s.t / 1.5)) * -1.6);
+      for (const arm of [0, 1]) {
+        const colour = arm ? Ink.ice : Ink.teal;
+        c.save(); if (arm) c.rotate(Math.PI);
+        if (grown < 1) for (let n = 0; n < 60 * grown; n++) { const [x, y, wide] = place(n / 60), [p, q] = place((n + 1) / 60); c.strokeStyle = colour; c.lineWidth = Math.max(0.6, wide); c.beginPath(); c.moveTo(x, y); c.lineTo(p, q); c.stroke(); }
+        c.restore();
+        if (grown >= 1) { c.fillStyle = colour; c.save(); c.translate(-60, -60); c.fill(shapes[arm]); c.restore(); }
+      }
+      if (!s.still) for (const q of dust) {
+        q.u = (q.u + s.dt * 0.13 * q.v * (s.t < 1.4 ? 3 : 1)) % 1;
+        const u = q.u * 1.95 - 0.7, [x, y, wide] = place(u), side = u < 0 ? 1 - u * 14 : wide * 0.32, turn = q.arm ? -1 : 1, a = START + TURN * u, X = turn * (x + Math.cos(a) * q.off * side), Y = turn * (y + Math.sin(a) * q.off * side);
+        const on = u > 0 && u < 1, alpha = (u < 0 ? (0.7 + u) / 0.7 : u > 1 ? 1 : q.arm ? 0.28 : 0.45) * (on && wide < 2 ? 0.2 : 1);
+        disc(c, X, Y, q.r * (u < 0 ? 0.9 : 0.75), u > 1 ? Ink.gold : on ? (q.arm ? Ink.teal : Ink.ice) : (q.arm ? Ink.ice : Ink.teal), alpha * 0.9);
+      }
+      for (const late of [0, 0.35]) { const age = (s.t - LIT - late) / 1.3; if (!s.still && age > 0 && age < 1) ring(c, 0, 0, 10 + age * 66, Ink.gold, 1.4 * (1 - age) + 0.2, (1 - age) * 0.7); }
+      if (lit > 0) { const beat = s.still ? 0 : Math.max(0, Math.sin(s.t * 1.5)) ** 8 * 0.5; glow(c, "gold", 0, 0, 34 * lit + beat * 14, 0.5 * lit); disc(c, 0, 0, 10.5 * lit * (1 + beat * 0.12), Ink.gold); disc(c, -3, -3.2, 3.2 * lit, Ink.ice, 0.85); }
+      c.restore();
+    },
+  };
+};

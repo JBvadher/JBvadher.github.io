@@ -1,6 +1,7 @@
 "use strict";
 // The stage for every living picture: one clock, one loop, and only what is on the screen gets drawn.
-// A picture is an object with set(data), frame(s) and, if it can be touched, tap(x, y) and move(x, y). It shows what the engine sent and judges nothing.
+// A picture is an object with set(data), frame(s) and, if it can be touched, tap(x, y) and move(x, y). One that can be zoomed has
+// pinch(a, b) for two fingers, wheel(x, dx, dy, zooming) for a mouse or trackpad, and key(name). It shows what the engine sent and judges nothing.
 const TAU = Math.PI * 2;
 const clamp = (x, low = 0, high = 1) => Math.min(high, Math.max(low, x));
 const mix = (a, b, k) => a + (b - a) * k;
@@ -44,6 +45,28 @@ function bindu(c, x, y, r, s, beat = 0) {
   disc(c, x - r * 0.28, y - r * 0.3, r * 0.34, Ink.ice, 0.85);
 }
 
+// Two fingers, a wheel, a trackpad and the keyboard, for a picture that can be zoomed. Up and down stay with the page.
+function handle(s, at) {
+  const c = s.canvas, live = () => { s.due = true; };
+  s.fingers = new Map(); c.tabIndex = 0;
+  for (const touch of ["touchstart", "touchmove"]) c.addEventListener(touch, (e) => { if (e.touches.length > 1) e.preventDefault(); }, {passive: false});   // or the browser would zoom the whole page
+  c.addEventListener("wheel", (e) => { const k = e.deltaMode ? 16 : 1; if (s.art.wheel(at(e)[0], (e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX) * k, (e.shiftKey ? 0 : e.deltaY) * k, e.ctrlKey || e.metaKey)) { e.preventDefault(); live(); } }, {passive: false});
+  let last = 1;   // Safari tells of a pinch on the trackpad in its own way
+  c.addEventListener("gesturestart", (e) => { e.preventDefault(); last = 1; });
+  c.addEventListener("gesturechange", (e) => { e.preventDefault(); if (!s.fingers.size) { s.art.around(at(e)[0], e.scale / last); last = e.scale; live(); } });
+  c.addEventListener("keydown", (e) => { if (!e.ctrlKey && !e.metaKey && !e.altKey && s.art.key(e.key)) { e.preventDefault(); e.stopPropagation(); live(); } });
+}
+// A finger leaves. While another one stays, or after two were down, it is no tap; the one that stays goes on sliding.
+function lift(s, e) {
+  if (!s.fingers) return false;
+  s.fingers.delete(e.pointerId);
+  if (!s.pinched) return false;
+  const left = [...s.fingers.values()][0];
+  if (left) s.art.press?.(...left); else { s.pinched = s.p.on = false; s.art.release?.(); }
+  s.due = true;
+  return true;
+}
+
 const stages = new Map();
 const seen = new IntersectionObserver((list) => { for (const e of list) { const s = stages.get(e.target.dataset.stage); if (s) { s.seen = e.isIntersecting; s.due = true; } } }, {rootMargin: "80px"});
 const sized = new ResizeObserver((list) => { for (const e of list) { const s = stages.get(e.target.dataset.stage); if (s) s.due = s.resized = true; } });
@@ -57,10 +80,11 @@ function stage(key, art, sent, label, kind = "") {
     s = {key, box, canvas, c: canvas.getContext("2d"), art: art(), t: 0, dt: 0, w: 0, h: 0, due: true, resized: true, seen: false, p: {x: 0, y: 0, on: false}};
     canvas.setAttribute("role", "img"); box.dataset.stage = key; box.append(canvas);
     const at = (e) => { const b = canvas.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; };
-    canvas.addEventListener("pointermove", (e) => { [s.p.x, s.p.y] = at(e); s.p.on = true; s.due = true; s.art.move?.(s.p.x, s.p.y, e, s); });
-    canvas.addEventListener("pointerdown", (e) => { [s.p.x, s.p.y] = at(e); s.down = [s.p.x, s.p.y]; s.p.on = true; s.due = true; s.art.press?.(s.p.x, s.p.y, e); });
-    canvas.addEventListener("pointerup", (e) => { const [x, y] = at(e); if (s.down && Math.hypot(x - s.down[0], y - s.down[1]) < 8) s.art.tap?.(x, y); s.down = null; s.art.release?.(); if (e.pointerType !== "mouse") s.p.on = false; });
-    for (const quit of ["pointerleave", "pointercancel"]) canvas.addEventListener(quit, () => { s.p.on = false; s.down = null; s.due = true; s.art.release?.(); s.art.leave?.(); });
+    if (s.art.pinch) handle(s, at);
+    canvas.addEventListener("pointermove", (e) => { if (s.fingers?.has(e.pointerId)) s.fingers.set(e.pointerId, at(e)); if (s.fingers?.size > 1) { s.art.pinch(...s.fingers.values()); s.due = true; return; } [s.p.x, s.p.y] = at(e); s.p.on = true; s.due = true; s.art.move?.(s.p.x, s.p.y, e, s); });
+    canvas.addEventListener("pointerdown", (e) => { [s.p.x, s.p.y] = at(e); if (s.fingers) { s.fingers.set(e.pointerId, at(e)); try { canvas.setPointerCapture(e.pointerId); } catch { /* the finger is already gone */ } if (s.fingers.size > 1) { s.down = null; s.p.on = false; s.pinched = true; s.art.release?.(true); s.art.pinch(...s.fingers.values()); return; } s.pinched = false; } s.down = [s.p.x, s.p.y]; s.p.on = true; s.due = true; s.art.press?.(s.p.x, s.p.y, e); });
+    canvas.addEventListener("pointerup", (e) => { const [x, y] = at(e); if (lift(s, e)) return; if (s.down && Math.hypot(x - s.down[0], y - s.down[1]) < 8) s.art.tap?.(x, y); s.down = null; s.art.release?.(); if (e.pointerType !== "mouse") s.p.on = false; });
+    for (const quit of ["pointerleave", "pointercancel"]) canvas.addEventListener(quit, (e) => { if (lift(s, e)) return; s.p.on = false; s.down = null; s.due = true; s.art.release?.(); s.art.leave?.(); });
     stages.set(key, s); seen.observe(box); sized.observe(box);
   }
   s.canvas.setAttribute("aria-label", label);

@@ -9,7 +9,7 @@
 <meta name="referrer" content="no-referrer">
 <title>BinduFlux</title>
 <link rel="icon" href="logo.svg">
-<link rel="stylesheet" href="app.css?v=a5523b8779">
+<link rel="stylesheet" href="app.css?v=b03cedf301">
 </head>
 <body>
 <svg hidden aria-hidden="true">
@@ -17,6 +17,7 @@
   <symbol id="i-thinking" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2.6"/><circle cx="5" cy="6" r="1.6"/><circle cx="19" cy="6" r="1.6"/><circle cx="4.5" cy="17" r="1.6"/><circle cx="19.5" cy="17" r="1.6"/><path d="M6.2 7.1 10 10.300M17.8 7.1 14 10.300M6 16.200l4-2.700M18 16.200l-4-2.7"/></symbol>
   <symbol id="i-checklist" viewBox="0 0 24 24"><path d="M12 4v16M8 20h8M4 7l16-1M4 7l-2.5 6h5zM20 6l-2.5 6h5z"/></symbol>
   <symbol id="i-trades" viewBox="0 0 24 24"><circle cx="9" cy="14" r="5"/><path d="M12.8 10.2 21 3M15 13l5-4.500M10.5 8.5 15 4.5"/></symbol>
+  <symbol id="i-live" viewBox="0 0 24 24"><path d="M12 3v8"/><path d="M6.8 6.500a8 8 0 1 0 10.400 0"/></symbol>
   <symbol id="i-news" viewBox="0 0 24 24"><path d="M4 20a16 16 0 0 1 16-16M4 20a9 9 0 0 1 9-9"/><circle cx="4.5" cy="19.5" r="1.6"/><circle cx="16" cy="14" r="2"/></symbol>
   <symbol id="i-overview" viewBox="0 0 24 24"><path d="M5 20c0-6 14-4 14-10S9 7 9 3"/><circle cx="5" cy="20" r="1.6"/><circle cx="17.5" cy="13" r="1.6"/><circle cx="9" cy="3.5" r="1.6"/></symbol>
   <symbol id="i-jump" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5.5 5.5"/></symbol>
@@ -43,13 +44,14 @@
 </main>
 <div id="app" hidden>
   <header>
-    <a class="brand" href="#market" aria-label="BinduFlux, Market"><img src="logo.svg" alt="" width="34" height="34"></a>
+    <a class="brand" href="#market" aria-label="BinduFlux, Market"><svg id="mark" viewBox="0 0 120 120" aria-hidden="true"><g><path fill="#0D9488" d="M22.5 31.7L26.7 29.0L30.6 26.4L34.5 24.2L38.6 22.3L42.8 20.8L47.0 19.7L51.3 19.0L55.6 18.6L59.8 18.7L64.0 19.2L68.1 20.1L72.1 21.3L75.9 22.9L79.6 24.8L82.9 27.1L85.9 29.6L88.5 32.4L90.7 35.5L92.4 38.9L93.8 42.4L94.6 46.1L95.0 49.7L95.0 53.3L94.5 56.9L93.6 60.2L92.4 63.4L90.8 66.4L89.0 69.1L86.9 71.5L84.7 73.6L82.3 75.4L79.8 76.9L77.2 78.1L74.6 79.0L72.1 79.7L69.5 80.1L67.0 80.3L64.6 80.4L62.3 80.2L60.0 80.0L57.8 79.7L55.6 79.3L53.5 78.9L51.3 78.6L51.3 78.6L53.0 80.0L54.8 81.3L56.7 82.5L58.8 83.7L61.1 84.8L63.7 85.8L66.4 86.5L69.4 87.1L72.7 87.3L76.1 87.2L79.7 86.7L83.4 85.7L87.1 84.3L90.8 82.3L94.4 79.8L97.7 76.8L100.8 73.2L103.4 69.2L105.6 64.7L107.2 59.9L108.3 54.8L108.6 49.4L108.2 44.0L107.1 38.6L105.2 33.3L102.6 28.3L99.3 23.6L95.4 19.4L90.9 15.9L86.1 13.0L81.1 10.7L76.0 9.0L70.6 7.8L65.2 7.2L59.8 7.3L54.4 7.9L49.2 9.1L44.2 10.8L39.4 13.1L35.0 15.9L31.0 19.2L27.4 22.9L24.4 27.0L22.5 31.7Z"/><path fill="#F8FAFC" d="M97.5 88.3L93.3 91.0L89.4 93.6L85.5 95.8L81.4 97.7L77.2 99.2L73.0 100.3L68.7 101.0L64.4 101.4L60.2 101.3L56.0 100.8L51.9 99.9L47.9 98.7L44.1 97.1L40.4 95.2L37.1 92.9L34.1 90.4L31.5 87.6L29.3 84.5L27.6 81.1L26.2 77.6L25.4 73.9L25.0 70.3L25.0 66.7L25.5 63.1L26.4 59.8L27.6 56.6L29.2 53.6L31.0 50.9L33.1 48.5L35.3 46.4L37.7 44.6L40.2 43.1L42.8 41.9L45.4 41.0L47.9 40.3L50.5 39.9L53.0 39.7L55.4 39.6L57.7 39.8L60.0 40.0L62.2 40.3L64.4 40.7L66.5 41.1L68.7 41.4L68.7 41.4L67.0 40.0L65.2 38.7L63.3 37.5L61.2 36.3L58.9 35.2L56.3 34.2L53.6 33.5L50.6 32.9L47.3 32.7L43.9 32.8L40.3 33.3L36.6 34.3L32.9 35.7L29.2 37.7L25.6 40.2L22.3 43.2L19.2 46.8L16.6 50.8L14.4 55.3L12.8 60.1L11.7 65.2L11.4 70.6L11.8 76.0L12.9 81.4L14.8 86.7L17.4 91.7L20.7 96.4L24.6 100.6L29.1 104.1L33.9 107.0L38.9 109.3L44.0 111.0L49.4 112.2L54.8 112.8L60.2 112.7L65.6 112.1L70.8 110.9L75.8 109.2L80.6 106.9L85.0 104.1L89.0 100.8L92.6 97.1L95.6 93.0L97.5 88.3Z"/></g>
+  <circle class="point" cx="60" cy="60" r="10.5" fill="#D4A843"/></svg></a>
     <div id="coins" role="group" aria-label="Coin"></div>
     <button type="button" id="open-jump" aria-label="Jump to anything"><svg class="icon"><use href="#i-jump"/></svg><span>Jump to anything</span><kbd>/</kbd></button>
     <button type="button" id="motion"><svg class="icon"><use href="#i-motion"/></svg><span></span></button>
   </header>
   <nav id="dock" aria-label="Screens">
-    <a href="#market"><svg class="icon"><use href="#i-market"/></svg>Market</a><a href="#checklist"><svg class="icon"><use href="#i-checklist"/></svg>Checklist</a><a href="#thinking" class="ai"><svg class="icon"><use href="#i-thinking"/></svg>AI</a><a href="#trades"><svg class="icon"><use href="#i-trades"/></svg>Trades</a><a href="#news"><svg class="icon"><use href="#i-news"/></svg>News</a><a href="#overview" class="project"><svg class="icon"><use href="#i-overview"/></svg>Project</a>
+    <a href="#market"><svg class="icon"><use href="#i-market"/></svg>Market</a><a href="#checklist"><svg class="icon"><use href="#i-checklist"/></svg>Checklist</a><a href="#thinking" class="ai"><svg class="icon"><use href="#i-thinking"/></svg>AI</a><a href="#trades"><svg class="icon"><use href="#i-trades"/></svg>Trades</a><a href="#trading" class="live"><svg class="icon"><use href="#i-live"/></svg>Live</a><a href="#news"><svg class="icon"><use href="#i-news"/></svg>News</a><a href="#overview" class="project"><svg class="icon"><use href="#i-overview"/></svg>Project</a>
   </nav>
   <p id="stale" role="status" hidden></p>
   <nav id="inner" aria-label="Project screens" hidden>
@@ -59,13 +61,15 @@
   <main id="screen" tabindex="-1"></main>
 </div>
 <i id="bindu" aria-hidden="true" hidden></i>
+<div id="intro" aria-hidden="true" hidden></div>
 <dialog id="sheet" aria-labelledby="sheet-title"><div class="grip" aria-hidden="true"></div><div class="sheet-top"><h2 id="sheet-title"></h2><button type="button" class="plain" id="close-sheet">Close</button></div><div id="sheet-body"></div></dialog>
 <dialog id="jump" aria-label="Jump to anything"><input type="search" id="jump-to" placeholder="Where to? Try &ldquo;scales&rdquo; or &ldquo;Ether&rdquo;" aria-label="Where to?" autocomplete="off" autocapitalize="none" spellcheck="false"><ul id="jump-list"></ul></dialog>
 <noscript>BinduFlux needs JavaScript to show its screens.</noscript>
-<script src="config.js?v=a5523b8779"></script>
-<script src="scene.js?v=a5523b8779"></script>
-<script src="art.js?v=a5523b8779"></script>
-<script src="market.js?v=a5523b8779"></script>
-<script src="app.js?v=a5523b8779"></script>
+<script src="config.js?v=b03cedf301"></script>
+<script src="scene.js?v=b03cedf301"></script>
+<script src="art.js?v=b03cedf301"></script>
+<script src="market.js?v=b03cedf301"></script>
+<script src="trading.js?v=b03cedf301"></script>
+<script src="app.js?v=b03cedf301"></script>
 </body>
 </html>

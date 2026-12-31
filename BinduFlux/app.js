@@ -36,6 +36,23 @@ async function call(path, body) {
   return out;
 }
 
+// The activity log changes only with an install, so it is fetched when Activity is opened, and again only when its mark in the view is new.
+// The mark that counts is the view's at the moment of asking: right after an install the log can be a minute newer than the view.
+let log = null, logMark = null, logTried = 0, logBusy = false;
+async function readLog() {
+  const mark = data.activity_mark, at = asked;
+  if (logBusy || logMark === mark || logTried === at) return;   // after a failure it tries again with the next refresh, not before
+  logBusy = true; logTried = at;
+  try {
+    const reply = await call("/api/activity");
+    if (reply.status === 401) return gate("login");
+    if (reply.must_change) return gate("first");
+    if (reply.status !== 200) throw new Error();
+    log = reply.activity; logMark = mark;
+  } catch { log ??= {error: "no answer"}; } finally { logBusy = false; }
+  if (data && shown === "activity") render();
+}
+
 const tag = (kind, words) => make("span", {className: "tag " + kind}, words);
 const rows = (items) => make("ul", {className: "rows"}, ...items);
 const row = (title, note, side) => make("li", {}, make("div", {}, title, note ? make("small", {}, note) : null), side || "");
@@ -153,23 +170,25 @@ const screens = {
       make("h2", {}, "All phases"), rows(r.phases.map((p) => row(`${p.phase}. ${p.outcome}`, "", p.phase === "1" ? tag("doing", "We are here") : tag("", "Later"))))];
   },
   activity() {
-    const a = data.activity;
+    readLog();
+    const a = log;
+    if (!a) return [make("h1", {}, "Activity"), make("p", {className: "soft loading", role: "status"}, "Loading the log.")];
     if (a.error) return [make("h1", {}, "Activity"), missing(a)];
     return [make("h1", {}, "Activity"), make("p", {className: "lead"}, "Everything Claude has done, newest first. Tap an entry for what was done, why, how, and the result. The same history is kept in the project as ACTIVITY.md, so any later session can pick it up."),
-      make("p", {}, "\u00a0"), rows(a.map((e) => opener(e.title, `${e.id} · ${clock(Date.parse(e.at.replace(" ", "T") + ":00Z") / 1000)}`, "", [make("p", {className: "lead"}, e.Summary || ""), ...explained(e, ["What", "Why", "How", "Result", "Files"])])))];
+      make("p", {}, "\u00a0"), rows(a.map((e) => opener(e.title, `${e.id} · ${clock(Date.parse(e.at.replace(" ", "T") + ":00Z") / 1000)}`, "", [make("p", {className: "lead"}, e.Summary || ""), ...explained(e, ["What", "Why", "How", "Result", "Good to know", "Files"])])))];
   },
   account() {
     const form = $("#first").cloneNode(true);
     form.removeAttribute("id"); form.hidden = false; $("p", form).remove(); $("button", form).textContent = "Change password";
     form.onsubmit = (e) => savePassword(e, () => { form.reset(); note(form, "Password changed. Any other device has been signed out.", true); });
     return [make("h1", {}, "Account"), make("h2", {}, "Change password"), form, make("h2", {}, "This device"),
-      make("button", {type: "button", className: "plain", onclick: async () => { await call("/api/logout", {}); sessionStorage.removeItem(TOKEN); data = null; gate("login"); }}, "Sign out")];
+      make("button", {type: "button", className: "plain", onclick: async () => { await call("/api/logout", {}); sessionStorage.removeItem(TOKEN); data = log = logMark = null; gate("login"); }}, "Sign out")];
   },
 };
 
-Object.assign(screens, marketScreens);
+Object.assign(screens, marketScreens, {trading, trades: () => [make("p", {className: "tr-open"}, make("a", {href: "#trading"}, "Live trading: switch, limits and log")), ...marketScreens.trades()]});
 const PROJECT = ["overview", "live", "history", "roadmap", "activity", "sources", "account"];
-const NAMES = {market: "Market", checklist: "Checklist", thinking: "BinduFlux AI", trades: "Trades", news: "News", overview: "Project overview", live: "Live data", history: "History", roadmap: "Roadmap", activity: "Activity", sources: "Data sources", account: "Account"};
+const NAMES = {market: "Market", checklist: "Checklist", thinking: "BinduFlux AI", trades: "Trades", trading: "Live trading", news: "News", overview: "Project overview", live: "Live data", history: "History", roadmap: "Roadmap", activity: "Activity", sources: "Data sources", account: "Account"};
 let shown = "", sheetKey = null;
 
 // The two coins, always at hand. Only the digits that changed move, so the price on show is always a real one.
@@ -206,7 +225,7 @@ function render() {
   if (!data) return;
   const name = screens[location.hash.slice(1)] ? location.hash.slice(1) : "market", root = $("#screen"), inner = PROJECT.includes(name), same = shown === name;
   const mark = (a, on) => on ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
-  for (const a of document.querySelectorAll("#dock a")) mark(a, a.hash === "#" + name || (a.hash === "#overview" && inner));
+  for (const a of document.querySelectorAll("#dock a")) mark(a, a.hash === "#" + name || (a.hash === "#trades" && name === "trading" && matchMedia("(max-width: 859px)").matches) || (a.hash === "#overview" && inner));
   for (const a of document.querySelectorAll("#inner a")) mark(a, a.hash === "#" + name);
   // a refresh must not close what someone has open, move what they scrolled, nor take the keyboard away from where they are
   const stops = () => [...root.querySelectorAll("a, button, input, summary, [tabindex]")], kept = new Map(same ? [...root.querySelectorAll("[data-keep]")].map((e) => [e.dataset.keep, e.scrollLeft]) : []);
@@ -270,7 +289,7 @@ function places() {
   if (!m || m.error) return out;
   for (const c of Object.keys(COIN)) out.push([COIN[c], "Coin", () => { coin = c; picked = choice = null; render(); }]);
   for (const p of document.querySelectorAll("#screen > .scene[data-name]")) out.push([p.dataset.name, "On this screen", () => p.scrollIntoView({block: "start"})]);
-  if (shown !== "market") for (const [id, words] of [["scales", "The pull"], ["crowd", "The crowd"], ["options", "Options"], ["day", "Today"], ["levels", "Prices worth knowing"], ["suited", "What suited"]]) out.push([words, "Market", go("market", () => setTimeout(() => $("#s-" + id)?.scrollIntoView({block: "start"}), 80))]);
+  if (shown !== "market") for (const [id, words] of [["pressure", "Pressure from the elephants"], ["scales", "The pull"], ["crowd", "The crowd"], ["options", "Options"], ["day", "Today"], ["levels", "Prices worth knowing"], ["suited", "What suited"]]) out.push([words, "Market", go("market", () => setTimeout(() => $("#s-" + id)?.scrollIntoView({block: "start"}), 80))]);
   for (const [id, words] of AFTER) out.push([words, "BinduFlux AI", go("thinking", () => { part = id; })]);
   const v = view();
   if (!v.error) for (const i of v.trades.ideas) out.push([`${i.name}${i.expiry ? ", " + ist(i.expiry, {day: "numeric", month: "short"}) : ""}`, "Trade", go("trades", () => { picked = keyOf(i); setTimeout(() => document.querySelector(`[data-idea="${CSS.escape(keyOf(i))}"]`)?.scrollIntoView({inline: "center", block: "nearest"}), 80); })]);
@@ -293,7 +312,7 @@ addEventListener("keydown", (e) => {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); return openJump(); }
   if (!data || e.metaKey || e.ctrlKey || e.altKey || e.target.closest("input, dialog[open]") || $("#app").hidden) return;
   if (e.key === "/") { e.preventDefault(); return openJump(); }
-  const screen = ["market", "checklist", "thinking", "trades", "news", "overview"][Number(e.key) - 1];
+  const screen = ["market", "checklist", "thinking", "trades", "trading", "news", "overview"][Number(e.key) - 1];
   if (screen) location.hash = screen;
   if (e.key === "c") { coin = coin === "BTC" ? "ETH" : "BTC"; picked = choice = null; render(); }
   if (shown === "thinking" && !e.target.closest(".deck") && (e.key === "ArrowRight" || e.key === "ArrowLeft") && $(".thought")) goThought(thought + (e.key === "ArrowRight" ? 1 : -1));
@@ -303,21 +322,45 @@ $("#motion").onclick = () => { Motion.flip(); motionButton(); };
 Motion.mark(); motionButton();
 
 function note(form, words, ok = false) { const p = $(".problem", form); p.textContent = words; p.classList.toggle("ok", ok); }
-function gate(which) { for (const d of document.querySelectorAll("dialog[open]")) d.close(); if (!$("#emblem").firstChild) $("#emblem").append(stage("emblem", emblem, null, "BinduFlux", "emblem")); $("#app").hidden = true; $("#gate").hidden = false; $("#login").hidden = which !== "login"; $("#first").hidden = which !== "first"; $(`#${which} input:not([hidden])`).focus(); }
+function gate(which) { closeIntro(true); for (const d of document.querySelectorAll("dialog[open]")) d.close(); if (!$("#emblem").firstChild) $("#emblem").append(stage("emblem", emblem, null, "BinduFlux", "emblem")); $("#app").hidden = true; $("#gate").hidden = false; $("#login").hidden = which !== "login"; $("#first").hidden = which !== "first"; $(`#${which} input:not([hidden])`).focus(); }
+
+// The mark opens the app while the numbers come in, then flies to its place in the corner. It never holds up a screen that is ready for longer than a blink.
+let opened = 0;
+function intro() { if (Motion.still) return; const box = $("#intro"); opened = performance.now(); box.replaceChildren(stage("intro", emblem, null, "BinduFlux", "emblem")); box.hidden = false; }
+function closeIntro(fast) {
+  const box = $("#intro"), end = () => { box.hidden = true; box.replaceChildren(); stages.delete("intro"); };
+  if (!opened) return;
+  const wait = fast ? 0 : Math.max(0, 1250 - (performance.now() - opened)); opened = 0;
+  setTimeout(() => {
+    const from = box.firstChild?.getBoundingClientRect(), to = $("#mark").getBoundingClientRect();
+    if (fast || !from || !to.width) return end();
+    box.animate([{backgroundColor: getComputedStyle(box).backgroundColor}, {backgroundColor: "transparent"}], {duration: 520, fill: "forwards"});
+    box.firstChild.animate([{transform: "none", opacity: 1}, {transform: `translate(${to.x + to.width / 2 - from.x - from.width / 2}px, ${to.y + to.height / 2 - from.y - from.height / 2}px) scale(${to.width / from.height})`, opacity: 0.9}], {duration: 520, easing: "cubic-bezier(.6,0,.2,1)", fill: "forwards"}).onfinish = end;
+  }, wait);
+}
+// One turn of the mark for each new set of numbers. When they stop coming, it stands still and fades.
+let turnedFor = null;
+function turnMark() {
+  if (data.at === turnedFor) return;
+  const first = turnedFor === null; turnedFor = data.at;
+  if (first || Motion.still) return;
+  $("#mark g").animate([{transform: "rotate(0deg)"}, {transform: "rotate(360deg)"}], {duration: 1700, easing: "cubic-bezier(.45,0,.15,1)"});
+  $("#mark .point").animate([{transform: "scale(1)"}, {transform: "scale(.6)", offset: 0.35}, {transform: "scale(1.45)", offset: 0.75}, {transform: "scale(1)"}], {duration: 1700, easing: "ease-in-out"});
+}
 
 async function refresh(first = false) {
   if (!sessionStorage.getItem(TOKEN)) return gate("login");
   try {
-    const reply = await call("/api/snapshot");
+    const reply = await call("/api/view");
     if (reply.status === 401) return gate("login");
     if (reply.status === 503 && !data) { gate("login"); return note($("#login"), "Signed in, but no data has arrived yet. Try again in a minute."); }
     if (reply.must_change) return gate("first");
     if (reply.status !== 200) throw new Error();
-    data = reply; asked = Date.now(); failed = false;
+    data = reply; asked = Date.now(); failed = false; turnMark();
     if (first || !$("#screen").contains(document.activeElement) || document.activeElement.tagName !== "INPUT") render();  // never wipe something half typed
   } catch { failed = true; if (!data) { gate("login"); note($("#login"), "BinduFlux can't be reached. Check your connection and try again."); } }
   const late = data && (failed || Date.now() / 1000 - data.at > 120);
-  $("#stale").hidden = !late;
+  $("#stale").hidden = !late; $("#mark").classList.toggle("late", Boolean(late)); if (data) closeIntro();
   if (late) $("#stale").textContent = `Not up to date. You are looking at ${clock(data.at)}.`;
 }
 
@@ -339,4 +382,5 @@ addEventListener("hashchange", () => { const from = heartOf($("#screen")); stopT
 matchMedia("(max-width: 859px)").addEventListener("change", render);
 setInterval(() => { if (data && !document.hidden) refresh(); }, 30000);
 document.addEventListener("visibilitychange", () => { if (data && !document.hidden) refresh(); });
+if (sessionStorage.getItem(TOKEN)) intro();
 refresh(true);
